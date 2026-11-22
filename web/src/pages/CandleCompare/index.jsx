@@ -143,7 +143,7 @@ const CandleComparePage = () => {
             {symbolError && <Alert type="error" showIcon message={symbolError} style={{ marginBottom: 16 }} />}
             <Form form={form} layout="vertical" onFinish={runComparison} initialValues={{ market_type: 'futures', period: 'daily', data_source: 'main', window_size: 50, top_k: 5, min_similarity: 0, continuation_bars: 20, ma_periods: [] }}>
                 <Row gutter={20}>
-                    <Col xs={24} md={12} xl={6}><DataProviderSelect form={form} disabled={contractMode} /></Col>
+                    <Col xs={24} md={12} xl={6}><DataProviderSelect form={form} contractOnly={contractMode} /></Col>
                     <Col xs={24} md={12} xl={6}>
                         <Form.Item name="symbol" label="交易品种" rules={[{ required: true, message: '请选择交易品种' }]}>
                             <Select showSearch optionFilterProp="label" placeholder="选择或搜索期货品种" options={symbols.map(item => ({ value: item.code, label: item.name }))} />

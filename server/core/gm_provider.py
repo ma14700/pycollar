@@ -9,10 +9,12 @@ import numpy as np
 import pandas as pd
 from dotenv import dotenv_values
 from .tq_provider import EXCHANGES, completed_weekly_bars
+from .contract_backtest import contract_choices
 
 ROOT = Path(__file__).resolve().parents[2]
 GM_PYTHON = ROOT / '.venv' / 'gm-runtime' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
 PERIODS = {'1': '60s', '5': '300s', '15': '900s', '30': '1800s', '60': '3600s', 'daily': '1d', 'weekly': '1d'}
+DAILY_HISTORY_DAYS = 432
 
 
 def credential():
@@ -26,7 +28,14 @@ def provider_status():
     return {'configured': bool(credential()), 'installed': GM_PYTHON.exists() and any(path.exists() for path in modules)}
 
 
-def gm_symbol(symbol, data_source='main'):
+def gm_symbol(symbol, data_source='main', market_type='futures'):
+    if market_type == 'stock':
+        match = re.fullmatch(r'(sh|sz|bj)(\d{6})', symbol.lower())
+        if not match or data_source != 'main':
+            raise ValueError('掘金股票代码须为 sh、sz 或 bj 加六位代码')
+        return f"{ {'sh':'SHSE', 'sz':'SZSE', 'bj':'BJSE'}[match[1]]}.{match[2]}"
+    if market_type != 'futures':
+        raise ValueError('掘金不支持该市场类型')
     match = re.fullmatch(r'([A-Za-z]+)(\d+)', symbol)
     if not match or data_source not in ('main', 'weighted'):
         raise ValueError('掘金合约或口径无效')
@@ -83,6 +92,9 @@ def normalize(rows, period, now=None):
     df.index = pd.DatetimeIndex(starts.dt.tz_localize(None))
     df = df.rename(columns={'open':'Open', 'high':'High', 'low':'Low', 'close':'Close', 'volume':'Volume', 'position':'OpenInterest'})
     columns = ['Open','High','Low','Close','Volume','OpenInterest']
+    if 'OpenInterest' not in df:
+        df['OpenInterest'] = 0
+    df['OpenInterest'] = pd.to_numeric(df['OpenInterest'], errors='coerce').fillna(0)
     df = df[columns].apply(pd.to_numeric, errors='coerce').dropna()
     if not np.isfinite(df.to_numpy()).all() or (df[['Open','High','Low','Close']] <= 0).any().any():
         raise ValueError('掘金返回了无效价格，已停止回测')
@@ -91,13 +103,14 @@ def normalize(rows, period, now=None):
     return df[~df.index.duplicated(keep='last')].sort_index()
 
 
-def fetch_gm_data(symbol, period='daily', start_date=None, end_date=None, data_source='main', required_start_date=None):
+def fetch_gm_data(symbol, period='daily', start_date=None, end_date=None, data_source='main', required_start_date=None, market_type='futures'):
     if period not in PERIODS:
         raise ValueError('掘金支持周线、日线及 1/5/15/30/60 分钟线')
-    resolved = gm_symbol(symbol, data_source)
+    resolved = gm_symbol(symbol, data_source, market_type)
     now = pd.Timestamp.now(tz='Asia/Shanghai').tz_localize(None)
-    start = pd.Timestamp(start_date) if start_date else now.normalize() - pd.Timedelta(days=150)
+    history_days = DAILY_HISTORY_DAYS if period in ('daily', 'weekly') else 150
     end = min(pd.Timestamp(end_date) + pd.Timedelta(days=1), now) if end_date else now
+    start = pd.Timestamp(start_date) if start_date else end.normalize() - pd.Timedelta(days=history_days)
     if start >= end: raise ValueError('所选时间范围没有已完成行情')
     request = {'action':'bars', 'symbol':resolved, 'frequency':PERIODS[period], 'start':start.isoformat(), 'end':end.isoformat()}
     clipped = False
@@ -105,26 +118,43 @@ def fetch_gm_data(symbol, period='daily', start_date=None, end_date=None, data_s
         rows = run_worker(request)
     except ValueError as error:
         boundary = re.search(r'查询起始日期不早于\s*(\d{4}-\d{2}-\d{2})', str(error))
-        if not boundary or not required_start_date or pd.Timestamp(required_start_date) < pd.Timestamp(boundary[1]):
+        if not boundary:
             raise
-        request['start'] = pd.Timestamp(boundary[1]).isoformat()
+        allowed_start = pd.Timestamp(boundary[1])
+        if allowed_start <= start or allowed_start >= end:
+            raise
+        if required_start_date and pd.Timestamp(required_start_date) < allowed_start:
+            raise
+        if start_date and not required_start_date:
+            raise
+        request['start'] = allowed_start.isoformat()
         rows = run_worker(request)
         clipped = True
     df = normalize(rows, period, now)
     if period == 'weekly': df = completed_weekly_bars(df, now)
     if df.empty: raise ValueError('掘金没有返回所选范围的已完成 K 线')
-    if required_start_date and df.index.min() > pd.Timestamp(required_start_date) + pd.Timedelta(days=5):
+    if required_start_date and df.index.min() > pd.Timestamp(required_start_date) + pd.Timedelta(days=10):
         raise ValueError(f'掘金可用数据无法覆盖所选开始日期，最早为 {df.index.min()}')
     df.attrs['data_info'] = {'provider':'gm','provider_name':'掘金量化','symbol':symbol,
         'resolved_symbol':resolved,'data_source':data_source,'period':period,'timezone':'Asia/Shanghai',
         'bars':len(df),'start':str(df.index.min()),'end':str(df.index.max()),
-        'note':'掘金终端历史行情；' + ('预热数据受账号权限限制，已从允许的最早日期开始。' if clipped else '日期范围及权限以实际返回为准。')}
+        'queried_start': request['start'],
+        'note':('掘金股票行情为未复权价格；' if market_type == 'stock' else '掘金终端历史行情；') + ('预热数据受账号权限限制，已从允许的最早日期开始。' if clipped else '日期范围及权限以实际返回为准。')}
     return df
 
 
-def fetch_gm_quote(symbol, data_source='main'):
-    resolved = gm_symbol(symbol, data_source)
+def fetch_gm_quote(symbol, data_source='main', market_type='futures'):
+    resolved = gm_symbol(symbol, data_source, market_type)
     df = normalize(run_worker({'action':'quote','symbol':resolved}), 'daily')
     if df.empty: raise ValueError('掘金没有返回已完成的日线参考价格')
     return {'symbol':symbol,'price':float(df.Close.iloc[-1]),'date':str(df.index[-1]),
             'data_provider':'gm','resolved_symbol':resolved,'price_basis':'最近一根已完成日线收盘价'}
+
+
+def fetch_gm_contracts(symbol):
+    resolved = gm_symbol(symbol, 'main')
+    if not re.fullmatch(r'[A-Za-z]+0', symbol):
+        raise ValueError('请选择期货品种后查询具体合约')
+    exchange, _ = resolved.split('.', 1)
+    instruments = run_worker({'action': 'contracts', 'exchange': exchange})
+    return contract_choices(symbol.upper(), instruments)

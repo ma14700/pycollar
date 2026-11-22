@@ -147,7 +147,7 @@ export default function CandleAssistPage() {
             {symbolError && <Alert type="error" showIcon message={symbolError} style={{marginBottom:16}}/>}
             <Form form={form} layout="vertical" onFinish={values=>run(values)} initialValues={{market_type:'futures',period:'60',range:defaultRange,data_provider:'tqsdk',data_source:'main',max_search_bars:200,reverse_exit:false,pairs}}>
                 <Row gutter={20}>
-                    <Col xs={24} md={12} xl={8}><DataProviderSelect form={form} disabled={months.length>0}/></Col>
+                    <Col xs={24} md={12} xl={8}><DataProviderSelect form={form} contractOnly={months.length>0}/></Col>
                     <Col xs={24} md={12} xl={8}><Form.Item name="symbol" label="交易品种" rules={[{required:true,message:'请选择交易品种'}]}><Select showSearch optionFilterProp="label" options={symbols.map(item=>({value:item.code,label:item.name}))}/></Form.Item>
                         <Form.Item name="data_source" label="合约口径"><Select disabled={provider==='akshare'||months.length>0} options={[{value:'main',label:months.length?'具体合约':'主力连续'},{value:'weighted',label:'加权指数'}]}/></Form.Item></Col>
                     <Col xs={24} md={12} xl={8}><Form.Item name="period" label="K线周期"><Select disabled={provider==='akshare'&&!synthesize60} options={[{value:'daily',label:'日线'},...(provider==='akshare' ? ['60'] : ['1','5','15','30','60']).map(value=>({value,label:`${value}分钟`}))]}/></Form.Item>

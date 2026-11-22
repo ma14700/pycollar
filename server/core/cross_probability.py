@@ -6,6 +6,7 @@ from .candle_compare import boundary
 from .data_loader import fetch_data
 from .market_cache import is_contract
 from .contract_backtest import contract_window
+from .gm_provider import DAILY_HISTORY_DAYS
 
 PAIRS = {'20/55': (20, 55), '20/144': (20, 144), '55/144': (55, 144),
          '20/60': (20, 60), '60/144': (60, 144)}  # historical internal callers
@@ -172,22 +173,37 @@ def optimize_cross_horizons(df, pairs, start=None, end=None, observation_delay=0
 
 def market_cross_probability(symbol, period, data_provider, data_source, pairs, start=None, end=None, observation_bars=None, observation_delay=0, optimize=False, max_search_bars=200, reverse_exit=False, synthesize_60=False):
     contract = is_contract(symbol)
-    if contract and (data_provider != 'tqsdk' or data_source != 'main'):
-        raise ValueError('具体合约须使用天勤行情和具体合约口径')
+    if contract and (data_provider not in ('tqsdk', 'gm') or data_source != 'main'):
+        raise ValueError('具体合约须使用天勤或掘金行情和具体合约口径')
     window = contract_window(symbol[-4:]) if contract else None
     if window:
         start, end = window['start_date'], window['end_date']
     if data_provider == 'akshare' and ((period != 'daily' and not (period == '60' and synthesize_60)) or data_source != 'main'):
         raise ValueError('原有来源仅支持主力连续日线')
+    gm_options = {}
+    if data_provider == 'gm':
+        if start:
+            requested_start = boundary(start)
+            warmup_days = DAILY_HISTORY_DAYS if period == 'daily' else 180
+            gm_options.update(start_date=(requested_start - pd.Timedelta(days=warmup_days)).strftime('%Y-%m-%d'),
+                              required_start_date=requested_start.strftime('%Y-%m-%d'))
+        if end:
+            gm_options['end_date'] = boundary(end, end=True).strftime('%Y-%m-%d')
     df = fetch_data(symbol, period=period, market_type='futures', data_provider=data_provider,
                     data_source=data_source, **({'cache_contract': True} if contract else {}),
-                    **({'synthesize_60': True, **({'required_start_date': start} if start else {})} if synthesize_60 and period == '60' else {}))
+                    **({'synthesize_60': True} if synthesize_60 and period == '60' else {}),
+                    **(gm_options if data_provider == 'gm' else ({'required_start_date': start} if start and synthesize_60 and period == '60' else {})))
     if df is None or df.empty:
         raise ValueError('未获取到行情，请检查品种、网络或天勤配置')
     df = _normalized_frame(df).tail(10000).copy()
     if data_provider == 'akshare' and period == 'daily':
         now = pd.Timestamp.now(tz='Asia/Shanghai').tz_localize(None)
         df = df[df.index.normalize() + pd.Timedelta(hours=15, minutes=15) <= now]
+    if data_provider == 'gm' and period == 'daily' and all(pair in PAIRS for pair in pairs) and pairs:
+        count = len(df) if not end else df.index.searchsorted(boundary(end, end=True), side='right')
+        minimum = min(PAIRS[pair][1] for pair in pairs) + 1
+        if count < minimum:
+            raise ValueError(f'掘金在分析结束前仅返回 {count} 根日线，至少需要 {minimum} 根才能判断所选均线的交叉。请缩短均线周期或选择覆盖更长历史的行情来源。')
     groups = analyze_crosses(df, pairs, start, end, observation_bars, observation_delay, reverse_exit)
     chart_df = df.loc[df.index <= boundary(end, end=True)] if end else df
     chart = None
@@ -210,5 +226,5 @@ def market_cross_probability(symbol, period, data_provider, data_source, pairs, 
                 best_groups[key] = analyze_crosses(df, [item['pair']], start, end, key[1], observation_delay, reverse_exit)[0]
             item['events'] = [event for event in best_groups[key]['events'] if event['direction'] == item['direction']]
     return {'symbol': symbol, 'groups': groups, 'chart': chart, 'analysis_window': {'start': start, 'end': end, 'contract_window': bool(window)}, 'observation_bars': observation_bars, 'observation_delay': observation_delay, 'reverse_exit': reverse_exit, 'optimization': optimization, 'max_search_bars': max_search_bars if optimize else None, 'data_info': {**df.attrs.get('data_info', {}),
-            'symbol': symbol, 'period': period, 'provider': data_provider, 'provider_name': df.attrs.get('data_info', {}).get('provider_name') or ('天勤 TqSdk 免费版' if data_provider == 'tqsdk' else '新浪财经'), 'data_source': data_source,
+            'symbol': symbol, 'period': period, 'provider': data_provider, 'provider_name': df.attrs.get('data_info', {}).get('provider_name') or {'tqsdk':'天勤 TqSdk 免费版', 'gm':'掘金量化', 'akshare':'新浪财经'}[data_provider], 'data_source': data_source,
             'bars': len(df), 'start': str(df.index.min()), 'end': str(df.index.max())}}

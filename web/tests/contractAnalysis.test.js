@@ -38,3 +38,10 @@ test('cleared selection retains products and multiple products or stocks cannot 
     assert.throws(() => analysisSymbols(['JM0'], ['2713']), /月份/);
     assert.deepEqual(analysisSymbols(['sh600000'], [], 'stock'), ['sh600000']);
 });
+
+
+test('specific contract requests retain the selected GM provider',()=>{
+    const req=buildTomorrowAnalysisRequest({symbols:['JM0'],contract_month:['2701'],market_type:'futures',period:'60',data_provider:'gm',data_source:'main',strategy_name:'TrendFollowingStrategy'});
+    assert.equal(req.data_provider,'gm');
+    assert.deepEqual(buildContractComparisons({symbol:'JM0',data_provider:'gm'},['2605','2701']).map(x=>x.data_provider),['gm','gm']);
+});

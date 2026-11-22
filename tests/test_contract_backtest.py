@@ -35,6 +35,7 @@ class ContractBacktestTests(unittest.TestCase):
                 contract_scope(*args)
         self.assertEqual(contract_scope('jm0', '2605')['symbol'], 'JM2605')
         self.assertEqual(contract_scope('JM2605', '2605')['symbol'], 'JM2605')
+        self.assertEqual(contract_scope('JM0', '2605', data_provider='gm')['symbol'], 'JM2605')
 
     def test_contract_choices_keep_real_contracts_and_handle_czce_years(self):
         now = datetime.datetime(2026, 10, 29)

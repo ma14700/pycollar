@@ -1,0 +1,362 @@
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {Alert, Button, Card, Col, DatePicker, Empty, Form, InputNumber, message, Row, Select, Space, Table, Tag, Typography} from 'antd';
+import {PlayCircleOutlined, PauseCircleOutlined, StepBackwardOutlined, StepForwardOutlined, ReloadOutlined, FundViewOutlined, SaveOutlined} from '@ant-design/icons';
+import {Link} from 'react-router-dom';
+import ReactECharts from 'echarts-for-react';
+import dayjs from 'dayjs';
+import api from '../../utils/api.js';
+import {defaultTradingSymbol} from '../../utils/tradingDefaults';
+import DataProviderSelect from '../../components/DataProviderSelect';
+import ContractMonthLabel from '../../components/ContractMonthLabel';
+import {useBacktest} from '../../context/BacktestContext';
+import {contractWindow, filterContractMonthOptions} from '../../utils/contractBacktest';
+import {accountView, addPosition, applyStopLoss, closePosition, MAX_POSITION_LOTS, newAccount, openPosition, simulationActionLabel, updatePositionStop} from '../../utils/simulatedTrading';
+import {buildReplayDaily} from '../../utils/replayDaily';
+import {replayRequestSelection} from '../../utils/replaySettings';
+import './SimulatedMarket.css';
+
+const money = value => Number.isFinite(value) ? value.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2}) : '—';
+const color = value => value > 0 ? '#dc4b58' : value < 0 ? '#16a287' : '#42566f';
+const chartOption = (data, cursor, orders, stopPrice) => {
+    const end=cursor+1, dates=data.dates.slice(0,end), ohlc=data.ohlc.slice(0,end);
+    const ma20=data.ma20.slice(0,end), ma55=data.ma55.slice(0,end), dif=data.dif.slice(0,end), dea=data.dea.slice(0,end), macd=data.macd.slice(0,end);
+    const marks=orders.filter(order=>order.date<=data.dates[cursor]).map(order=>({name:simulationActionLabel(order),
+        coord:[order.date,order.price],value:order.stopPrice!=null?'止损':order.action,
+        itemStyle:{color:order.stopPrice!=null?'#b45309':order.action.includes('多')?'#e45360':'#24a388'}}));
+    const stopLine=stopPrice==null?undefined:{silent:true,symbol:'none',data:[{yAxis:stopPrice}],
+        lineStyle:{type:'dashed',color:'#b45309'},label:{position:'insideEndTop',formatter:'止损 {c}'}};
+    return {animation:false,backgroundColor:'transparent',legend:{data:['K线','MA20','MA55','DIF','DEA','MACD'],top:4,textStyle:{color:'#62738b'}},
+        tooltip:{trigger:'axis',axisPointer:{type:'cross'}},axisPointer:{link:[{xAxisIndex:'all'}]},
+        grid:[{left:62,right:26,top:45,height:'57%'},{left:62,right:26,top:'72%',height:'16%'}],
+        xAxis:[{type:'category',data:dates,scale:true,axisLabel:{show:false},axisLine:{lineStyle:{color:'#d5dfed'}}},
+               {type:'category',gridIndex:1,data:dates,scale:true,axisLabel:{hideOverlap:true,formatter:value=>value.slice(5,16)},axisLine:{lineStyle:{color:'#d5dfed'}}}],
+        yAxis:[{scale:true,splitLine:{lineStyle:{color:'#edf1f7'}}},{gridIndex:1,scale:true,splitNumber:2,splitLine:{lineStyle:{color:'#edf1f7'}}}],
+        dataZoom:[{type:'inside',xAxisIndex:[0,1],startValue:Math.max(0,end-120),endValue:end-1},{type:'slider',xAxisIndex:[0,1],bottom:0,height:20,startValue:Math.max(0,end-120),endValue:end-1}],
+        series:[{name:'K线',type:'candlestick',data:ohlc,itemStyle:{color:'#e85864',color0:'#23a589',borderColor:'#e85864',borderColor0:'#23a589'},markPoint:{symbolSize:42,data:marks},markLine:stopLine},
+            {name:'MA20',type:'line',data:ma20,showSymbol:false,lineStyle:{width:1.5,color:'#e5a637'},itemStyle:{color:'#e5a637'}},
+            {name:'MA55',type:'line',data:ma55,showSymbol:false,lineStyle:{width:1.5,color:'#6c86df'},itemStyle:{color:'#6c86df'}},
+            {name:'MACD',type:'bar',xAxisIndex:1,yAxisIndex:1,data:macd.map(value=>({value,itemStyle:{color:value>=0?'#e85864':'#23a589'}}))},
+            {name:'DIF',type:'line',xAxisIndex:1,yAxisIndex:1,data:dif,showSymbol:false,lineStyle:{width:1.3,color:'#e5a637'},itemStyle:{color:'#e5a637'}},
+            {name:'DEA',type:'line',xAxisIndex:1,yAxisIndex:1,data:dea,showSymbol:false,lineStyle:{width:1.3,color:'#6c86df'},itemStyle:{color:'#6c86df'}}]};
+};
+
+
+function dailyChartOption(data) {
+    const end=data.dates.length, start=Math.max(0,end-45);
+    return {animation:false,legend:{type:'scroll',data:['日K','MA20','MA55','DIF','DEA','MACD'],top:0,textStyle:{fontSize:10,color:'#72839b'}},
+        tooltip:{trigger:'axis',axisPointer:{type:'cross'}},axisPointer:{link:[{xAxisIndex:'all'}]},
+        grid:[{left:44,right:14,top:35,height:'52%'},{left:44,right:14,top:'70%',height:'19%'}],
+        xAxis:[{type:'category',data:data.dates,axisLabel:{show:false},axisLine:{lineStyle:{color:'#d9e2ee'}}},
+            {type:'category',gridIndex:1,data:data.dates,axisLabel:{hideOverlap:true,fontSize:9,formatter:value=>value.slice(5)},axisLine:{lineStyle:{color:'#d9e2ee'}}}],
+        yAxis:[{scale:true,axisLabel:{fontSize:9},splitLine:{lineStyle:{color:'#edf1f7'}}},
+            {gridIndex:1,scale:true,splitNumber:2,axisLabel:{fontSize:9},splitLine:{lineStyle:{color:'#edf1f7'}}}],
+        dataZoom:[{type:'inside',xAxisIndex:[0,1],startValue:start,endValue:end-1}],
+        series:[{name:'日K',type:'candlestick',data:data.ohlc,itemStyle:{color:'#e85864',color0:'#23a589',borderColor:'#e85864',borderColor0:'#23a589'}},
+            {name:'MA20',type:'line',data:data.ma20,showSymbol:false,lineStyle:{width:1.2,color:'#e5a637'},itemStyle:{color:'#e5a637'}},
+            {name:'MA55',type:'line',data:data.ma55,showSymbol:false,lineStyle:{width:1.2,color:'#6c86df'},itemStyle:{color:'#6c86df'}},
+            {name:'MACD',type:'bar',xAxisIndex:1,yAxisIndex:1,data:data.macd.map(value=>({value,itemStyle:{color:value>=0?'#e85864':'#23a589'}}))},
+            {name:'DIF',type:'line',xAxisIndex:1,yAxisIndex:1,data:data.dif,showSymbol:false,lineStyle:{width:1,color:'#e5a637'},itemStyle:{color:'#e5a637'}},
+            {name:'DEA',type:'line',xAxisIndex:1,yAxisIndex:1,data:data.dea,showSymbol:false,lineStyle:{width:1,color:'#6c86df'},itemStyle:{color:'#6c86df'}}]};
+}
+
+export default function SimulatedMarketPage() {
+    const [form]=Form.useForm();
+    const [symbols,setSymbols]=useState([]), [contracts,setContracts]=useState([]), [catalogError,setCatalogError]=useState('');
+    const [contractError,setContractError]=useState(''), [contractsLoading,setContractsLoading]=useState(false);
+    const [contractReload,setContractReload]=useState(0);
+    const {only159Contracts}=useBacktest();
+    const [loading,setLoading]=useState(false), [market,setMarket]=useState(null);
+    const [replay,setReplay]=useState({cursor:0,account:null});
+    const {cursor,account}=replay;
+    const [reviewCursor,setReviewCursor]=useState(null);
+    const [daily,setDaily]=useState(null), [dailyLoading,setDailyLoading]=useState(false), [dailyError,setDailyError]=useState('');
+    const [playing,setPlaying]=useState(false), [lots,setLots]=useState(1), [speed,setSpeed]=useState(800), [session,setSession]=useState(null);
+    const [stopDraft,setStopDraft]=useState(null);
+    const [stopLotsDraft,setStopLotsDraft]=useState(null);
+    const product=Form.useWatch('symbol',form), contract=Form.useWatch('contract_month',form), provider=Form.useWatch('data_provider',form), mode=Form.useWatch('data_source_mode',form)||'contract', controller=useRef(null);
+    const previousProduct=useRef(), previousStart=useRef(null);
+    const revision=useRef(0);
+    const [savedSnapshot,setSavedSnapshot]=useState(null), [saving,setSaving]=useState(false), [saveError,setSaveError]=useState('');
+    const window=mode==='contract' && contract ? contractWindow(contract) : null;
+    const contractProvider=provider==='gm'?'gm':'tqsdk';
+    const changeContract = value => {
+        if(value && !contract) previousStart.current=form.getFieldValue('start_date');
+        if(value && form.getFieldValue('data_provider')==='akshare') {
+            form.setFieldValue('data_provider','tqsdk');
+            message.info('具体合约已切换为天勤行情，也可选择掘金');
+        }
+        form.setFieldValue('start_date',value ? dayjs(contractWindow(value).start_date) : previousStart.current || form.getFieldValue('start_date'));
+        if(!value) previousStart.current=null;
+    };
+    const changeMode = value => {
+        if(value!=='contract' && contract){form.setFieldsValue({contract_month:undefined,start_date:previousStart.current || form.getFieldValue('start_date')});previousStart.current=null;}
+    };
+    useEffect(()=>{const cancel=new AbortController(); api.get('/api/symbols',{params:{market_type:'futures'},signal:cancel.signal}).then(({data})=>{
+        const list=data.futures||[];setSymbols(list);form.setFieldValue('symbol',defaultTradingSymbol(list)?.code);
+    }).catch(error=>{if(!api.isCancel(error)) setCatalogError('交易品种加载失败，请刷新页面重试');});return()=>{cancel.abort();controller.current?.abort();};},[form]);
+    useEffect(()=>{
+        if(previousProduct.current !== product){
+            if(previousProduct.current && form.getFieldValue('contract_month')) {
+                form.setFieldsValue({contract_month:undefined,start_date:previousStart.current || form.getFieldValue('start_date')});
+            }
+            previousStart.current=null;
+        }
+        previousProduct.current=product;
+    },[product,form]);
+    useEffect(()=>{
+        setContracts([]);
+        setContractError('');
+        setContractsLoading(false);
+        if(!product || mode!=='contract') return;
+        const cancel=new AbortController();
+        setContractsLoading(true);
+        api.get('/api/futures/contracts',{params:{symbol:product,data_provider:contractProvider},signal:cancel.signal})
+            .then(({data})=>{if(!cancel.signal.aborted) setContracts(data.contracts||[]);})
+            .catch(error=>{
+                if(cancel.signal.aborted) return;
+                const detail=error.response?.data?.detail;
+                setContractError(typeof detail==='string'?detail:'合约列表加载失败');
+            })
+            .finally(()=>{if(!cancel.signal.aborted) setContractsLoading(false);});
+        return()=>cancel.abort();
+    },[product,mode,contractProvider,contractReload]);
+    const atEnd=market&&cursor>=market.dates.length-1;
+    const advanceReplay = useCallback(()=>{
+        setReplay(current=>{
+            const next=current.cursor+1;
+            if (next>=market.dates.length) return current;
+            const account=applyStopLoss(current.account,market.ohlc[next],{
+                multiplier:market.multiplier,fee:session.fee,date:market.dates[next],
+            });
+            return {cursor:next,account};
+        });
+    },[market,session]);
+    useEffect(()=>{
+        if (!playing || !market) return;
+        if (atEnd) {
+            setPlaying(false);
+            return;
+        }
+        const timer=setTimeout(advanceReplay,speed);
+        return ()=>clearTimeout(timer);
+    },[playing,market,atEnd,cursor,advanceReplay,speed]);
+    const position=account?.position;
+    const hasPosition=!!position;
+    const latestOrder=account?.orders[0];
+    const stopFilled=latestOrder?.stopPrice!=null ? latestOrder : null;
+    useEffect(()=>{
+        if (!hasPosition || stopFilled) {
+            setStopDraft(null);
+            setStopLotsDraft(null);
+        }
+        if (!hasPosition) setLots(1);
+    },[hasPosition,stopFilled]);
+    const loadDaily = (symbol, startDate, dataProvider, dataSource, cancel) => {
+        setDaily(null);setDailyError('');setDailyLoading(true);
+        api.post('/api/simulated-market/daily',{symbol,start_date:startDate,data_provider:dataProvider,data_source:dataSource},{signal:cancel.signal})
+            .then(({data})=>{if(controller.current===cancel && !cancel.signal.aborted)setDaily(data);})
+            .catch(error=>{if(controller.current===cancel && !api.isCancel(error))setDailyError(error.response?.data?.detail || '日线加载失败，请重试');})
+            .finally(()=>{if(controller.current===cancel)setDailyLoading(false);});
+    };
+    const resetReplay = (source, settings) => {
+        setPlaying(false);
+        setReplay({cursor:source.start_index,account:newAccount(settings.initial_cash)});
+        setReviewCursor(null);
+        setStopDraft(null);
+        setStopLotsDraft(null);
+        setLots(1);
+        setSession({...settings,id:crypto.randomUUID()});
+        setSavedSnapshot(null);
+        setSaveError('');
+    };
+    const start = async values => {
+        if (saving) return;
+        setPlaying(false);setLoading(true);controller.current?.abort();
+        if(dailyLoading){setDailyLoading(false);setDailyError('日线加载已中断，请重试');}
+        const cancel=new AbortController();controller.current=cancel;
+        try {const {symbol,data_source}=replayRequestSelection(values);
+            const {data}=await api.post('/api/simulated-market',{symbol,start_date:values.start_date?.format('YYYY-MM-DD'),data_provider:values.data_provider||'tqsdk',data_source,synthesize_60:values.synthesize_60||false},{signal:cancel.signal});
+            setMarket(data);
+            resetReplay(data,{initial_cash:values.initial_cash,margin_rate:values.margin_rate/100,fee:values.fee,symbol,data_source,synthesize_60:values.synthesize_60||false});
+            loadDaily(symbol,data.dates[data.start_index].slice(0,10),data.data_info.provider || values.data_provider || 'tqsdk',data_source,cancel);
+        } catch(error){if(!api.isCancel(error)) message.error(error.response?.data?.detail || error.message || '行情加载失败');}
+        finally{if(controller.current===cancel)setLoading(false);}
+    };
+    const price=market?.ohlc[cursor]?.[1], view=account&&session?accountView(account,price,market.multiplier,session.margin_rate):null;
+    const visibleCursor=reviewCursor ?? cursor;
+    const reviewing=reviewCursor!==null;
+    const activeStop=position?.stopPrice ?? null;
+    const activeStopLots=position?.stopLots ?? null;
+    const stopUnchanged=stopDraft===activeStop && stopLotsDraft===activeStopLots;
+    const visibleStop=reviewing ? null : activeStop;
+    const alreadyRecorded=savedSnapshot?.cursor===cursor && savedSnapshot.account===account;
+    const recordSimulation = async () => {
+        if (saving || loading || reviewing || alreadyRecorded) return;
+        setPlaying(false);
+        setSaving(true);
+        setSaveError('');
+        const payload={revision:++revision.current,symbol:session.symbol,data_provider:market.data_info.provider || 'tqsdk',
+            data_source:market.data_info.data_source || session.data_source,synthesize_60:session.synthesize_60,
+            start_date:market.dates[market.start_index],current_time:market.dates[cursor],current_price:price,
+            initial_cash:session.initial_cash,balance:account.balance,multiplier:market.multiplier,
+            margin_rate:session.margin_rate,fee:session.fee,position:account.position,orders:account.orders};
+        try {
+            await api.put(`/api/simulation-records/${session.id}`,payload);
+            setSavedSnapshot({cursor,account});
+        } catch (error) {
+            const detail=error.response?.data?.detail;
+            setSaveError(typeof detail==='string'?detail:'请检查后端连接，然后再次点击「记录模拟」。本次模拟仍在当前页面。');
+        } finally {
+            setSaving(false);
+        }
+    };
+    const orderHistory=account?.orders;
+    const option=useMemo(()=>market&&orderHistory ? chartOption(market,visibleCursor,orderHistory,visibleStop) : null,[market,visibleCursor,orderHistory,visibleStop]);
+    const dailyView=useMemo(()=>buildReplayDaily(market,daily,visibleCursor),[market,daily,visibleCursor]);
+    const stepBackward = () => {
+        setPlaying(false);
+        setReviewCursor(visibleCursor-1);
+    };
+    const stepForward = () => {
+        if (reviewing) {
+            const next=visibleCursor+1;
+            setReviewCursor(next<cursor ? next : null);
+            return;
+        }
+        advanceReplay();
+    };
+    const executeOrder = (execute, details = {}) => {
+        if (reviewing) return;
+        setPlaying(false);
+        try {
+            const next=execute(account,{
+                price, multiplier:market.multiplier, marginRate:session.margin_rate,
+                fee:session.fee, date:market.dates[cursor], ...details,
+            });
+            setReplay({cursor,account:next});
+            if (!account.position || !next.position) setLots(1);
+        } catch(error) {
+            message.error(error.message);
+        }
+    };
+    const changeStop = (stopPrice,stopLots = null) => {
+        if (!position || reviewing) return;
+        setPlaying(false);
+        try {
+            const next=updatePositionStop(account,stopPrice,price,stopLots);
+            setReplay({cursor,account:next});
+            setStopDraft(stopPrice);
+            setStopLotsDraft(stopLots);
+        } catch (error) {
+            message.error(error.message);
+        }
+    };
+    const validLots=Number.isInteger(lots) && lots >= 1 && lots <= MAX_POSITION_LOTS;
+    const columns=[{title:'时间',dataIndex:'date',width:165},{title:'操作',dataIndex:'action',width:100,render:(action,order)=><Tag color={order.stopPrice!=null?'orange':action.includes('多')?'red':'green'}>{simulationActionLabel(order)}</Tag>},
+        {title:'成交价',dataIndex:'price',width:100},{title:'手数',dataIndex:'size',width:70},{title:'手续费',dataIndex:'fee',width:100,render:money},
+        {title:'本次净盈亏',dataIndex:'pnl',width:120,render:v=>v==null?'—':<span style={{color:color(v)}}>{money(v)}</span>}];
+    return <div className="sim-market">
+        <div className="sim-hero"><div><div className="sim-eyebrow"><FundViewOutlined/> HISTORICAL REPLAY</div><h1>模拟交易盘面</h1><p>回到历史行情，逐根观察走势，练习开仓和平仓。</p></div><span>60 MIN / REPLAY</span></div>
+        {catalogError&&<Alert type="error" showIcon message={catalogError}/>}
+        <Card className="sim-card" title="模拟设置">
+            <Form form={form} layout="vertical" onFinish={start} initialValues={{data_provider:'tqsdk',data_source_mode:'contract',start_date:dayjs().subtract(30,'day'),initial_cash:100000,margin_rate:10,fee:0,synthesize_60:false}}>
+                <Row gutter={[16,0]}>
+                    <Col xs={24} md={12} xl={8}><DataProviderSelect form={form} contractOnly={!!window}/></Col>
+                    <Col xs={24} md={8} xl={4}><Form.Item name="symbol" label="交易品种" rules={[{required:true,message:'请选择品种'}]}><Select showSearch optionFilterProp="label" options={symbols.map(x=>({value:x.code,label:x.name}))}/></Form.Item></Col>
+                    <Col xs={24} md={8} xl={4}><Form.Item name="data_source_mode" label="合约类型"><Select onChange={changeMode} options={[{value:'contract',label:'具体合约（可选）'},{value:'weighted',label:'加权指数'},{value:'main',label:'主力连续'}]}/></Form.Item></Col>
+                    {mode==='contract' && <Col xs={24} md={8} xl={4}>
+                        <Form.Item name="contract_month" htmlFor={null} label={<ContractMonthLabel label="具体合约（可选）"/>}
+                            extra={contractError && <span>{contractError} <Button type="link" size="small" onClick={()=>setContractReload(value=>value+1)}>重试</Button></span>}>
+                            <Select aria-label="具体合约（可选）" allowClear showSearch optionFilterProp="label" placeholder="未选择时使用主力连续"
+                                loading={contractsLoading} options={filterContractMonthOptions(contracts,only159Contracts)}
+                                notFoundContent={contractsLoading?'正在加载合约…':contractError?'合约加载失败':'暂无可用合约'}
+                                onChange={changeContract}/>
+                        </Form.Item>
+                    </Col>}
+                    <Col xs={24} md={8} xl={4}><Form.Item name="start_date" label="模拟开始日期" rules={[{required:true,message:'请选择开始日期'}]} extra={window ? `默认 ${window.start_date}，结束 ${window.end_date}；开始日期可调整` : undefined}><DatePicker style={{width:'100%'}} disabledDate={date=>!!window && date && date.isAfter(dayjs(window.end_date),'day')}/></Form.Item></Col>
+                    <Col xs={24} md={8} xl={4}><Form.Item name="initial_cash" label="初始资金（元）" rules={[{required:true,type:'number',min:1}]}><InputNumber min={1} style={{width:'100%'}}/></Form.Item></Col>
+                    <Col xs={12} md={8} xl={3}><Form.Item name="margin_rate" label="保证金率（%）" rules={[{required:true,type:'number',min:0.01,max:100}]}><InputNumber min={0.01} max={100} style={{width:'100%'}}/></Form.Item></Col>
+                    <Col xs={12} md={8} xl={3}><Form.Item name="fee" label="单边手续费（元/手）" rules={[{required:true,type:'number',min:0}]}><InputNumber min={0} style={{width:'100%'}}/></Form.Item></Col>
+                    <Col xs={24} md={12} xl={12} className="sim-start"><Button type="primary" size="large" htmlType="submit" loading={loading} disabled={saving} icon={<PlayCircleOutlined/>}>加载行情并开始</Button></Col>
+                </Row>
+                {mode==='weighted' && provider==='akshare' && <Alert type="warning" showIcon message="新浪来源暂不支持模拟加权指数，请选择天勤或掘金" style={{marginBottom:12}}/>}
+            </Form>
+            <Typography.Text type="secondary">按所选行情供应商的已完成 K 线回放；调整设置后请重新加载。开始日期之前的行情用于指标预热。选择具体合约时默认使用合约回测开始日期，可自行调整。</Typography.Text>
+        </Card>
+        {!market ? <Card className="sim-card sim-empty"><Empty description="选择品种和日期，加载历史行情后开始模拟"/></Card> : <>
+            {market.analysis_window && <Alert type="info" showIcon message={`合约回放窗口：${market.analysis_window.start} ～ ${market.analysis_window.end}`} description="仅回放窗口内的行情；更早数据用于均线和 MACD 预热。"/>}
+            <div className="sim-save-bar">
+                <Typography.Text type="secondary" role="status">
+                    {saving?'正在记录本次模拟…':reviewing?'回到最新回放位置后可记录':alreadyRecorded?'本次进度已记录':savedSnapshot?'有未记录的变更':'点击「记录模拟」保存当前进度与成交'}
+                </Typography.Text>
+                <Space wrap>
+                    {savedSnapshot && <Link to={`/simulation-history/${session.id}`}>查看已保存记录</Link>}
+                    <Button type="primary" icon={<SaveOutlined/>} loading={saving} disabled={loading || reviewing || alreadyRecorded} onClick={recordSimulation}>记录模拟</Button>
+                </Space>
+            </div>
+            {saveError && <Alert type="error" showIcon message="模拟记录保存失败" description={saveError}/>}
+            <div className="sim-stats">
+                <div><span>账户权益</span><strong>{money(view.equity)}</strong><small>初始 {money(session.initial_cash)}</small></div>
+                <div><span>可用资金</span><strong>{money(view.available)}</strong><small>占用保证金 {money(view.margin)}</small></div>
+                <div><span>浮动盈亏</span><strong style={{color:color(view.unrealized)}}>{money(view.unrealized)}</strong><small>{reviewing?'按交易进度收盘价计算':'按当前收盘价计算'}</small></div>
+                <div><span>{reviewing?'回看收盘价':'当前价格'}</span><strong>{money(market.ohlc[visibleCursor][1])}</strong><small>{session.symbol} · {market.dates[visibleCursor]}</small></div>
+            </div>
+            <Row gutter={[16,16]}><Col xs={24} xl={17} xxl={18}><Card className="sim-card sim-chart" title={<Space><span>行情回放</span><Tag color="blue">{session.symbol}</Tag><Tag>60分钟</Tag><Tag>{market.data_info.provider_name}</Tag><Tag>{session.data_source==='weighted'?'加权指数':market.analysis_window?'具体合约':'主力连续'}</Tag></Space>} extra={<span className="sim-progress">{visibleCursor-market.start_index+1} / {market.dates.length-market.start_index} 根</span>}>
+                {market.ma55[visibleCursor] == null && <Alert type="warning" showIcon style={{marginBottom:12}} message="均线预热数据不足" description="当前可用历史不足55根K线，MA55将在累积足够数据后显示。"/>}
+                <div className="sim-controls"><Space wrap>
+                    <Button icon={<StepBackwardOutlined/>} disabled={visibleCursor<=market.start_index} onClick={stepBackward}>上一根</Button>
+                    <Button icon={<StepForwardOutlined/>} disabled={playing || (atEnd&&!reviewing)} onClick={stepForward}>下一根</Button>
+                    {reviewing && <Button onClick={()=>setReviewCursor(null)}>回到最新</Button>}
+                    <Button type="primary" ghost disabled={reviewing || atEnd} icon={playing?<PauseCircleOutlined/>:<PlayCircleOutlined/>} onClick={()=>setPlaying(v=>!v)}>{playing?'暂停':'自动播放'}</Button>
+                    <Select value={speed} onChange={setSpeed} style={{width:110}} options={[{value:1500,label:'慢速'},{value:800,label:'正常'},{value:300,label:'快速'}]}/>
+                    <Button icon={<ReloadOutlined/>} disabled={saving || loading} onClick={()=>resetReplay(market,session)}>重新模拟</Button></Space>
+                    <span>{reviewing?'正在回看历史行情':atEnd?'已到最后一根行情':'未来行情尚未显示'}</span></div>
+                <ReactECharts option={option} notMerge style={{height:570}}/>
+            </Card></Col><Col xs={24} xl={7} xxl={6}><div className="sim-side-stack"><Card className="sim-card sim-daily" title="同步日线" extra={<Tag color="blue">日线</Tag>}>
+                {dailyLoading ? <div className="sim-daily-placeholder">正在加载日线…</div> : dailyError ? <Alert type="warning" showIcon message="日线暂不可用" description={<><div>{dailyError}</div><Button type="link" size="small" onClick={()=>loadDaily(session.symbol,market.dates[market.start_index].slice(0,10),market.data_info.provider || 'tqsdk',session.data_source || 'main',controller.current)}>重新加载日线</Button></>}/> : dailyView ? <><div className="sim-daily-caption"><strong>{dailyView.day}{dailyView.estimated?'（暂估）':''}</strong><span>进行中 · 已计入 {dailyView.currentBars} 根60分钟线</span></div><ReactECharts option={dailyChartOption(dailyView)} notMerge style={{height:310}}/><div className="sim-daily-note">当日日线由已显示的60分钟行情合成；夜盘归入下一交易日，不包含未来价格。{dailyView.estimated?' 暂无后续交易日历，夜盘日期暂估。':''}</div></> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无日线数据"/>}
+            </Card><Card className="sim-card sim-order" title="模拟下单" extra={<Tag color="processing">模拟</Tag>}>
+                <div className="sim-order-price"><span>{reviewing?'交易进度收盘价':'当前收盘价'}</span><strong>{money(price)}</strong><small>{market.dates[cursor]}</small></div>
+                {reviewing && <Alert type="info" showIcon message="回到最新回放位置后可继续下单"/>}
+                <div className="sim-order-row"><span>合约乘数</span><b>{market.multiplier} 元 / 点 / 手</b></div><div className="sim-order-row"><span>保证金率</span><b>{session.margin_rate*100}%</b></div>
+                <div className="sim-order-row"><span>当前持仓</span><b>{position?`${position.direction===1?'多':'空'} ${position.size} 手`:'空仓'}</b></div>
+                {position && <div className="sim-order-row"><span>持仓均价</span><b>{money(position.price)}</b></div>}
+                {stopFilled && <Alert type="warning" showIcon message={`${simulationActionLabel(stopFilled)}已成交`}
+                    description={`成交价 ${money(stopFilled.price)} · 止损价 ${money(stopFilled.stopPrice)} · ${stopFilled.size} 手`}/>}
+                <div className="sim-lots"><label htmlFor="sim-order-lots">{position?'加减仓手数':'开仓手数'}</label><InputNumber id="sim-order-lots" min={1} max={MAX_POSITION_LOTS} precision={0} value={lots} onChange={setLots} disabled={reviewing} style={{width:120}}/></div>
+                {position ? <>
+                    <div className="sim-order-buttons">
+                        <Button type="primary" danger={position.direction===1} className={position.direction===-1?'sim-short':undefined}
+                            disabled={reviewing || !validLots || lots+position.size>MAX_POSITION_LOTS}
+                            onClick={()=>executeOrder(addPosition,{size:lots})}>{position.direction===1?'加多':'加空'}</Button>
+                        <Button disabled={reviewing || !validLots || lots>position.size} onClick={()=>executeOrder(closePosition,{size:lots})}>减仓</Button>
+                    </div>
+                    {validLots && lots>position.size && <Typography.Text type="secondary">本次最多可减 {position.size} 手。</Typography.Text>}
+                    <Button block size="large" disabled={reviewing} onClick={()=>executeOrder(closePosition)}>全部平仓</Button>
+                    <section className="sim-stop" aria-label="止损单设置">
+                        <div className="sim-stop-heading"><strong>止损单设置</strong><Tag color={activeStop==null?'default':'orange'}>{activeStop==null?'未设置':`生效中 ${activeStop} · ${activeStopLots==null?'全部':`${activeStopLots} 手`}`}</Tag></div>
+                        <div className="sim-stop-fields">
+                            <div><label htmlFor="sim-stop-price">止损价</label>
+                                <InputNumber id="sim-stop-price" min={0} value={stopDraft} onChange={setStopDraft}
+                                    disabled={reviewing} placeholder="输入价格"/></div>
+                            <div><label htmlFor="sim-stop-lots">止损手数</label>
+                                <InputNumber id="sim-stop-lots" min={1} max={Number.MAX_SAFE_INTEGER} precision={0} value={stopLotsDraft}
+                                    onChange={setStopLotsDraft} disabled={reviewing} placeholder="全部"/></div>
+                        </div>
+                        <div className="sim-stop-controls">
+                            <Button disabled={reviewing || stopDraft==null || stopUnchanged} onClick={()=>changeStop(stopDraft,stopLotsDraft)}>{activeStop==null?'设置止损':'更新止损'}</Button>
+                            {activeStop!=null && <Button type="link" size="small" disabled={reviewing} onClick={()=>changeStop(null)}>撤销止损</Button>}
+                        </div>
+                        <small>止损价须{position.direction===1?'低于':'高于'}当前收盘价，下一根 K 线起生效。手数留空或超过当时持仓时全平，成交后撤销该止损单。跳空按开盘价成交。</small>
+                    </section>
+                </> : <div className="sim-order-buttons">
+                    <Button type="primary" danger disabled={reviewing || !validLots} onClick={()=>executeOrder(openPosition,{direction:1,size:lots})}>开多</Button>
+                    <Button type="primary" className="sim-short" disabled={reviewing || !validLots} onClick={()=>executeOrder(openPosition,{direction:-1,size:lots})}>开空</Button>
+                </div>}
+                <p className="sim-order-note">手动下单按当前 K 线收盘价成交。加仓更新持仓均价，减仓结算所选手数并分摊开仓手续费。</p>
+                {view.available<0&&<Alert type="warning" showIcon message="可用资金为负" description="当前模拟不自动强平，请自行处理持仓。"/>}
+            </Card></div></Col></Row>
+            <Card className="sim-card" title="模拟成交记录" extra={`${account.orders.length} 笔`}><Table rowKey={(_,index)=>index} columns={columns} dataSource={account.orders} pagination={{pageSize:8,hideOnSinglePage:true}} scroll={{x:650}} locale={{emptyText:'暂无模拟成交'}}/></Card>
+            <Alert type="info" showIcon message="模拟口径" description="按所选来源的 K 线时间回放，手动下单按收盘价成交，止损单按触发价或跳空开盘价成交。净盈亏包含开平仓手续费，保证金按当前价格估算，不另计滑点、不自动强平。点「记录模拟」保存当前进度、持仓和成交，同一次模拟再次记录会更新原条目。离开页面后可查看已保存记录。"/>
+        </>}
+    </div>;
+}

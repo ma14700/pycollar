@@ -18,16 +18,18 @@ import akshare as ak
 import datetime
 from core.engine import BacktestEngine
 from core.errors import internal_error, unexpected_error
-from core.database import init_db, SessionLocal, BacktestRecord
+from core.database import init_db, SessionLocal, BacktestRecord, SimulationRecord
 from core.history import history_page, summary_query, summary
 from core.optimizer import StrategyOptimizer
 from core.constants import get_multiplier, FUTURES_MULTIPLIERS, FUTURES_NAMES
 from core.tq_provider import provider_status, fetch_tq_quote, fetch_tq_contracts, tq_symbol
-from core.gm_provider import provider_status as gm_provider_status, fetch_gm_quote
+from core.gm_provider import provider_status as gm_provider_status, fetch_gm_quote, fetch_gm_contracts
 from core.market_cache import MarketCache, ResourceValue
 from core.contract_backtest import contract_scope
 from core.candle_compare import compare_market_candles
 from core.cross_probability import market_cross_probability
+from core.simulated_market import load_replay_market, load_replay_daily
+from core.simulation_history import save_snapshot, summarize as simulation_summary
 from core.recent_news import get_recent_news
 from core.jin10_mcp import status as jin10_mcp_status
 from core.market_quotes import get_market_quotes
@@ -79,13 +81,14 @@ def get_data_providers():
 
 
 @app.get('/api/futures/contracts')
-def get_futures_contracts(symbol: str):
+def get_futures_contracts(symbol: str, data_provider: Literal['tqsdk', 'gm'] = 'tqsdk'):
     try:
         resolved = tq_symbol(symbol)
         if not resolved.startswith('KQ.m@'):
             raise ValueError('请选择期货品种后查询具体合约')
-        return MarketCache().resource(f'contracts:v1:{resolved}',
-            lambda: {'contracts': fetch_tq_contracts(symbol)}, ttl=3600)
+        loader = fetch_gm_contracts if data_provider == 'gm' else fetch_tq_contracts
+        return MarketCache().resource(f'contracts:v2:{data_provider}:{resolved}',
+            lambda: {'contracts': loader(symbol)}, ttl=3600)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from None
 
@@ -136,6 +139,114 @@ class CrossProbabilityRequest(BaseModel):
     start: Optional[str] = None
     end: Optional[str] = None
     synthesize_60: bool = False
+
+
+class SimulationOrder(BaseModel):
+    date: str = Field(min_length=10, max_length=32)
+    action: Literal['开多', '开空', '加多', '加空', '减多', '减空', '平多', '平空']
+    price: float = Field(gt=0, allow_inf_nan=False)
+    size: int = Field(ge=1, le=1000000)
+    fee: float = Field(ge=0, allow_inf_nan=False)
+    pnl: Optional[float] = Field(default=None, allow_inf_nan=False)
+    stopPrice: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+
+
+class SimulationPosition(BaseModel):
+    direction: Literal[1, -1]
+    price: float = Field(gt=0, allow_inf_nan=False)
+    size: int = Field(ge=1, le=1000000)
+    date: str = Field(min_length=10, max_length=32)
+    entryFee: float = Field(ge=0, allow_inf_nan=False)
+    stopPrice: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    stopLots: Optional[int] = Field(default=None, ge=1, strict=True)
+
+
+class SimulationSnapshot(BaseModel):
+    revision: int = Field(ge=1)
+    symbol: str = Field(min_length=2, max_length=24, pattern=r'^[A-Za-z]+(?:0|\d{4})$')
+    data_provider: Literal['akshare', 'tqsdk', 'gm']
+    data_source: Literal['main', 'weighted'] = 'main'
+    synthesize_60: bool = False
+    start_date: str = Field(min_length=10, max_length=32)
+    current_time: str = Field(min_length=10, max_length=32)
+    current_price: float = Field(gt=0, allow_inf_nan=False)
+    initial_cash: float = Field(gt=0, allow_inf_nan=False)
+    balance: float = Field(allow_inf_nan=False)
+    multiplier: float = Field(gt=0, allow_inf_nan=False)
+    margin_rate: float = Field(gt=0, le=1, allow_inf_nan=False)
+    fee: float = Field(ge=0, allow_inf_nan=False)
+    position: Optional[SimulationPosition] = None
+    orders: List[SimulationOrder] = Field(max_length=10000)
+
+
+def normalize_simulation_record_id(record_id: str):
+    from uuid import UUID
+    try:
+        return str(UUID(record_id))
+    except (ValueError, AttributeError):
+        raise HTTPException(status_code=400, detail='模拟记录编号无效') from None
+
+
+@app.put('/api/simulation-records/{record_id}')
+def put_simulation_record(record_id: str, snapshot: SimulationSnapshot, db: Session = Depends(get_db)):
+    canonical_id = normalize_simulation_record_id(record_id)
+    save_snapshot(db, canonical_id, snapshot.revision, snapshot.model_dump(mode='json'))
+    return {'id':canonical_id, 'status':'saved'}
+
+
+@app.get('/api/simulation-records')
+def list_simulation_records(db: Session = Depends(get_db)):
+    rows = db.query(SimulationRecord).order_by(SimulationRecord.updated_at.desc(), SimulationRecord.id.desc()).all()
+    return {'items':[simulation_summary(row) for row in rows]}
+
+
+@app.get('/api/simulation-records/{record_id}')
+def get_simulation_record(record_id: str, db: Session = Depends(get_db)):
+    row = db.get(SimulationRecord, normalize_simulation_record_id(record_id))
+    if row is None:
+        raise HTTPException(status_code=404, detail='模拟记录不存在')
+    return simulation_summary(row, detail=True)
+
+
+@app.delete('/api/simulation-records/{record_id}')
+def delete_simulation_record(record_id: str, db: Session = Depends(get_db)):
+    row = db.get(SimulationRecord, normalize_simulation_record_id(record_id))
+    if row is None:
+        raise HTTPException(status_code=404, detail='模拟记录不存在')
+    db.delete(row)
+    db.commit()
+    return {'status':'deleted'}
+
+
+class SimulatedMarketRequest(BaseModel):
+    data_source: Literal['main', 'weighted'] = 'main'
+    symbol: str = Field(min_length=2, max_length=24, pattern=r'^[A-Za-z]+(?:0|\d{4})$')
+    start_date: Optional[str] = Field(default=None, min_length=10, max_length=10, pattern=r'^\d{4}-\d{2}-\d{2}$')
+    synthesize_60: bool = False
+    data_provider: Literal['akshare', 'tqsdk', 'gm'] = 'tqsdk'
+
+
+class SimulatedDailyRequest(BaseModel):
+    data_source: Literal['main', 'weighted'] = 'main'
+    symbol: str = Field(min_length=2, max_length=24, pattern=r'^[A-Za-z]+(?:0|\d{4})$')
+    start_date: str = Field(min_length=10, max_length=10, pattern=r'^\d{4}-\d{2}-\d{2}$')
+    data_provider: Literal['akshare', 'tqsdk', 'gm'] = 'tqsdk'
+
+
+@app.post('/api/simulated-market/daily')
+def simulated_daily(request: SimulatedDailyRequest):
+    try:
+        return load_replay_daily(**request.model_dump())
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+
+
+@app.post('/api/simulated-market')
+def simulated_market(request: SimulatedMarketRequest):
+    try:
+        return load_replay_market(**request.model_dump())
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
 
 
 @app.post('/api/candles/cross-probability')
@@ -255,8 +366,7 @@ def get_latest_quote(symbol: str, market_type: str = 'futures', data_source: str
                 raise ValueError('天勤免费版在本平台仅支持期货')
             return fetch_tq_quote(symbol, data_source)
         if data_provider == 'gm':
-            if market_type != 'futures': raise ValueError('掘金数据源目前仅支持期货')
-            return fetch_gm_quote(symbol, data_source)
+            return fetch_gm_quote(symbol, data_source, **({'market_type': market_type} if market_type != 'futures' else {}))
         if market_type == 'stock':
              # 股票日线 (使用最近一年的数据以加快速度)
              start_dt = (datetime.datetime.now() - datetime.timedelta(days=365)).strftime("%Y%m%d")

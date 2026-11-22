@@ -32,7 +32,7 @@ export function buildTomorrowAnalysisRequest(values) {
     const contracts = normalizeContractMonths(contract_month);
     return {
         symbols: analysisSymbols(symbols, contracts, market_type), market_type, period, strategy_name,
-        data_provider: contracts.length ? 'tqsdk' : data_provider || (market_type === 'stock' ? 'akshare' : 'tqsdk'),
+        data_provider: contracts.length ? (data_provider === 'gm' ? 'gm' : 'tqsdk') : data_provider || (market_type === 'stock' ? 'akshare' : 'tqsdk'),
         data_source: contracts.length ? 'main' : data_source || 'main', synthesize_60: synthesize_60 || false,
         strategy_params: Object.fromEntries(Object.entries(parameters).filter(([, value]) => value !== '' && value !== null && value !== undefined)),
     };

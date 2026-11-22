@@ -23,7 +23,7 @@ export function applyContractBacktest(request, month) {
     if (!match || !['0', month].includes(match[2])) throw new Error('交易品种与合约月份不一致');
     return {
         ...request, ...contractWindow(month), symbol: `${match[1].toUpperCase()}${month}`,
-        data_provider: 'tqsdk', data_source: 'main',
+        data_provider: request.data_provider === 'gm' ? 'gm' : 'tqsdk', data_source: 'main',
     };
 }
 

@@ -35,6 +35,8 @@ const MainLayout = () => {
     if (path === '/history') return '4';
     if (path === '/candle-compare') return '6';
     if (path === '/candle-assist') return '9';
+    if (path === '/simulated-market') return '10';
+    if (path === '/simulation-history' || path.startsWith('/simulation-history/')) return '11';
     if (path === '/recent-news') return '7';
     return '1';
   };
@@ -67,6 +69,12 @@ const MainLayout = () => {
         break;
       case '9':
         navigate('/candle-assist');
+        break;
+      case '10':
+        navigate('/simulated-market');
+        break;
+      case '11':
+        navigate('/simulation-history');
         break;
       default:
         navigate('/backtest');
@@ -114,6 +122,8 @@ const MainLayout = () => {
                         { key: '4', icon: <HistoryOutlined />, label: '回测记录' },
                         { key: '6', icon: <FundViewOutlined />, label: 'K线对比' },
                         { key: '9', icon: <LineChartOutlined />, label: 'K线辅助' },
+                        { key: '10', icon: <FundViewOutlined />, label: '模拟交易盘面' },
+                        { key: '11', icon: <HistoryOutlined />, label: '模拟记录' },
                         { key: '7', icon: <ReadOutlined />, label: '近期消息' }
                     ]}
                 />

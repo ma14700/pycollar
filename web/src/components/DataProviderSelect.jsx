@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Alert, Form, Select, Switch } from 'antd';
 import axios from '../utils/api.js';
 
-const DataProviderSelect = ({ form, onChange, disabled = false }) => {
+const DataProviderSelect = ({ form, onChange, disabled = false, contractOnly = false }) => {
     const market = Form.useWatch('market_type', form) || 'futures';
     const provider = Form.useWatch('data_provider', form) || (market === 'stock' ? 'akshare' : 'tqsdk');
     const [status, setStatus] = useState(null);
@@ -17,9 +17,9 @@ const DataProviderSelect = ({ form, onChange, disabled = false }) => {
     return <>
         <Form.Item name="data_provider" label="行情供应商" initialValue="tqsdk">
             <Select disabled={disabled} onChange={onChange} options={[
-                { value: 'akshare', label: market === 'stock' ? '原有来源（东方财富 / 新浪）' : '新浪财经（原有来源）' },
+                { value: 'akshare', label: market === 'stock' ? '原有来源（东方财富 / 新浪）' : '新浪财经（原有来源）', disabled: contractOnly },
                 { value: 'tqsdk', label: '天勤 TqSdk 免费版', disabled: market !== 'futures' },
-                { value: 'gm', label: '掘金量化', disabled: market !== 'futures' },
+                { value: 'gm', label: '掘金量化' },
             ]} />
         </Form.Item>
         <Form.Item name="synthesize_60" label="60分钟线按交易时段合成" valuePropName="checked" initialValue={false} extra="使用5分钟行情合成；仅在选择60分钟周期时生效，历史范围受底层数据限制。">
@@ -37,7 +37,7 @@ const DataProviderSelect = ({ form, onChange, disabled = false }) => {
         {provider === 'gm' && <Alert type={status && (!status.configured || !status.installed) ? 'warning' : 'info'}
             showIcon style={{ marginBottom: 16 }}
             message={status && !status.installed ? '掘金 SDK 尚未安装' : status && !status.configured ? '掘金 Token 尚未配置' : '掘金量化行情'}
-            description="需启动并登录掘金终端；支持期货主力连续和加权指数，行情范围由账号权限决定。具体合约多选当前使用天勤。" />}
+            description="需启动并登录掘金终端；支持股票及期货行情，行情范围由账号权限决定。股票价格为未复权口径。具体合约和主连的可用范围以掘金账号权限为准。" />}
     </>;
 };
 

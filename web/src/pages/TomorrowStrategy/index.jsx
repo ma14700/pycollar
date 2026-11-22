@@ -205,7 +205,7 @@ const TomorrowStrategy = () => {
                                     <Option value="stock">股票</Option>
                                 </Select>
                             </Form.Item>
-                            <DataProviderSelect form={form} disabled={contractMode} />
+                            <DataProviderSelect form={form} contractOnly={contractMode} />
                             <Form.Item name="data_source" label="合约口径" initialValue="main">
                                 <Select disabled={contractMode} options={[{ value: 'main', label: contractMode ? '具体合约' : '主力连续' }, { value: 'weighted', label: '加权指数' }]} />
                             </Form.Item>

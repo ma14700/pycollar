@@ -43,6 +43,16 @@ class BacktestRecord(Base):
     # 完整的回测结果数据
     detail_data = Column(JSON) 
 
+class SimulationRecord(Base):
+    __tablename__ = "simulation_records"
+
+    id = Column(String(36), primary_key=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=datetime.datetime.utcnow, index=True)
+    revision = Column(Integer, nullable=False)
+    payload = Column(JSON, nullable=False)
+
+
 def init_db():
     Base.metadata.create_all(bind=engine)
     from .migrations import upgrade_database

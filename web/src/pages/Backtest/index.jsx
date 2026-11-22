@@ -74,24 +74,26 @@ const BacktestPage = () => {
         setContractsLoading(false);
         return;
     }
-    const cached = contractCache.current.get(singleProduct);
+    const catalogProvider = selectedProvider === 'gm' ? 'gm' : 'tqsdk';
+    const cacheKey = `${catalogProvider}:${singleProduct}`;
+    const cached = contractCache.current.get(cacheKey);
     if (cached) {
         setContractOptions(cached);
         setContractsLoading(false);
         return;
     }
     setContractsLoading(true);
-    axios.get('/api/futures/contracts', { params: { symbol: singleProduct } })
+    axios.get('/api/futures/contracts', { params: { symbol: singleProduct, data_provider: catalogProvider } })
       .then(({ data }) => {
         if (!active) return;
         const options = data.contracts || [];
-        contractCache.current.set(singleProduct, options);
+        contractCache.current.set(cacheKey, options);
         setContractOptions(options);
       })
       .catch(error => { if (active) setContractsError(error.response?.data?.detail || '加载合约失败，请重试'); })
       .finally(() => { if (active) setContractsLoading(false); });
     return () => { active = false; };
-  }, [singleProduct, selectedMarket, contractReload]);
+  }, [singleProduct, selectedMarket, selectedProvider, contractReload]);
 
   // Fetch symbols on mount
   useEffect(() => {
@@ -109,7 +111,7 @@ const BacktestPage = () => {
         if (initialValues.contract_month.length) {
             const window = contractWindow(initialValues.contract_month[0]);
             initialValues.date_range = initialValues.contract_month.length === 1 ? [dayjs(window.start_date), dayjs(window.end_date)] : null;
-            initialValues.data_provider = 'tqsdk';
+            initialValues.data_provider = initialValues.data_provider === 'gm' ? 'gm' : 'tqsdk';
             initialValues.data_source = 'main';
         }
         form.setFieldsValue(initialValues);
@@ -188,7 +190,7 @@ const BacktestPage = () => {
     const months = normalizeContractMonths(Object.hasOwn(overrides, 'contract_month') ? overrides.contract_month : form.getFieldValue('contract_month'));
     if (months.length > 1) return;
     if (months.length === 1 && marketType === 'futures') {
-        const specific = applyContractBacktest({ symbol: targetSymbol, market_type: marketType }, months[0]);
+        const specific = applyContractBacktest({ symbol: targetSymbol, market_type: marketType, data_provider: dataProvider }, months[0]);
         targetSymbol = specific.symbol;
         dataSource = specific.data_source;
         dataProvider = specific.data_provider;
@@ -214,7 +216,7 @@ const BacktestPage = () => {
     if (months.length) {
         if (!contractMonths.length) previousDateRange.current = form.getFieldValue('date_range');
         const window = contractWindow(months[0]);
-        form.setFieldsValue({ contract_month: months, data_provider: 'tqsdk', data_source: 'main',
+        form.setFieldsValue({ contract_month: months, data_provider: form.getFieldValue('data_provider') === 'gm' ? 'gm' : 'tqsdk', data_source: 'main',
             date_range: months.length === 1 ? [dayjs(window.start_date), dayjs(window.end_date)] : null });
     } else {
         form.setFieldsValue({ contract_month: [], date_range: previousDateRange.current });
@@ -371,7 +373,7 @@ const BacktestPage = () => {
                     </Select>
                 </Form.Item>
 
-                <DataProviderSelect form={form} disabled={contractMode} onChange={(value) => fetchQuote(form.getFieldValue('symbol'), { data_provider: value })} />
+                <DataProviderSelect form={form} contractOnly={contractMode} onChange={(value) => fetchQuote(form.getFieldValue('symbol'), { data_provider: value })} />
 
                 <Form.Item 
                     name="data_source" 
@@ -424,7 +426,7 @@ const BacktestPage = () => {
 
                 {selectedMarket === 'futures' && <Form.Item name="contract_month" htmlFor={null}
                     label={<ContractMonthLabel />}
-                    extra={!singleProduct ? '先选择一个交易品种，再选择具体合约。' : contractsError ? <span style={{ color: '#ff4d4f' }}>{contractsError} <Button type="link" size="small" onClick={() => { contractCache.current.delete(singleProduct); setContractReload(value => value + 1); }}>重试</Button></span> : '具体合约使用天勤行情；清空后恢复原有品种回测。'}>
+                    extra={!singleProduct ? '先选择一个交易品种，再选择具体合约。' : contractsError ? <span style={{ color: '#ff4d4f' }}>{contractsError} <Button type="link" size="small" onClick={() => { contractCache.current.delete(`${selectedProvider === 'gm' ? 'gm' : 'tqsdk'}:${singleProduct}`); setContractReload(value => value + 1); }}>重试</Button></span> : '具体合约使用天勤或掘金行情；清空后恢复原有品种回测。'}>
                     <Select mode="multiple" maxTagCount="responsive" allowClear showSearch optionFilterProp="label" placeholder="可选择多个合约，如 2605、2701"
                         disabled={!singleProduct || loading} loading={contractsLoading} options={filterContractMonthOptions(contractOptions, only159Contracts)}
                         notFoundContent={contractsLoading ? '加载合约中…' : contractsError ? '合约加载失败' : '暂无可用合约'}
