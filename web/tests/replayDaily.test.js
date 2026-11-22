@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildReplayDaily,replayTradingDay} from '../src/utils/replayDaily.js';
+import {calculateDkx} from '../src/utils/dkx.js';
 
 test('night session advances to next trading date across weekends and holidays',()=>{
     const days=['2026-09-30','2026-10-09','2026-10-12'];
@@ -76,4 +77,29 @@ test('daily MACD matches the replay EMA convention and uses only the current vis
     assert.ok(Math.abs(first.macd.at(-1)-5.782101812448985)<1e-10);
     assert.deepEqual(first.macd.slice(0,-1),next.macd.slice(0,-1));
     assert.notEqual(first.macd.at(-1),next.macd.at(-1));
+});
+
+test('DKX uses ascending 20-bar weights and MADKX waits for ten DKX values',()=>{
+    const bars=Array.from({length:30},(_,index)=>Array(4).fill(index+1));
+    const {dkx,madkx}=calculateDkx(bars);
+    assert.ok(dkx.slice(0,19).every(value=>value===null));
+    assert.ok(madkx.slice(0,28).every(value=>value===null));
+    assert.equal(dkx[19],2870/210);
+    assert.ok(Math.abs(madkx[28]-(2870/210+4.5))<1e-10);
+    assert.deepEqual(calculateDkx(bars.slice(0,29)).madkx,madkx.slice(0,29));
+});
+
+test('daily DKX and MADKX use the revealed OHLC and exclude the official close for the replay day',()=>{
+    const dates=Array.from({length:31},(_,index)=>new Date(Date.UTC(2026,0,index+1)).toISOString().slice(0,10));
+    const daily={dates,ohlc:dates.map((_,index)=>Array(4).fill(index<29?100:999))};
+    const day=dates[29];
+    const market={dates:[`${day} 09:00:00`,`${day} 10:00:00`],ohlc:[[100,102,99,104],[102,105,98,107]]};
+    const first=buildReplayDaily(market,daily,0), next=buildReplayDaily(market,daily,1);
+    const expectedFirst=(100*190+(609/6)*20)/210;
+    const expectedNext=(100*190+(620/6)*20)/210;
+    assert.ok(Math.abs(first.dkx.at(-1)-expectedFirst)<1e-10);
+    assert.ok(Math.abs(next.dkx.at(-1)-expectedNext)<1e-10);
+    assert.ok(Math.abs(first.madkx.at(-1)-((900+expectedFirst)/10))<1e-10);
+    assert.ok(Math.abs(next.madkx.at(-1)-((900+expectedNext)/10))<1e-10);
+    assert.deepEqual(first.dkx.slice(0,-1),next.dkx.slice(0,-1));
 });

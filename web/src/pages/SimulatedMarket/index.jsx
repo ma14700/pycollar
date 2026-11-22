@@ -1,6 +1,6 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Alert, Button, Card, Col, DatePicker, Empty, Form, InputNumber, message, Row, Select, Space, Table, Tag, Typography} from 'antd';
-import {PlayCircleOutlined, PauseCircleOutlined, StepBackwardOutlined, StepForwardOutlined, ReloadOutlined, FundViewOutlined, SaveOutlined} from '@ant-design/icons';
+import React, {useCallback, useEffect, useId, useMemo, useRef, useState} from 'react';
+import {Alert, Button, Card, Col, DatePicker, Empty, Form, InputNumber, message, Popover, Row, Select, Space, Table, Tag, Typography} from 'antd';
+import {CloseOutlined, PlayCircleOutlined, PauseCircleOutlined, StepBackwardOutlined, StepForwardOutlined, ReloadOutlined, FundViewOutlined, SaveOutlined} from '@ant-design/icons';
 import {Link} from 'react-router-dom';
 import ReactECharts from 'echarts-for-react';
 import dayjs from 'dayjs';
@@ -12,12 +12,128 @@ import {useBacktest} from '../../context/BacktestContext';
 import {contractWindow, filterContractMonthOptions} from '../../utils/contractBacktest';
 import {accountView, addPosition, applyStopLoss, closePosition, MAX_POSITION_LOTS, newAccount, openPosition, simulationActionLabel, updatePositionStop} from '../../utils/simulatedTrading';
 import {buildReplayDaily} from '../../utils/replayDaily';
+import {calculateDkx} from '../../utils/dkx';
 import {replayRequestSelection} from '../../utils/replaySettings';
 import './SimulatedMarket.css';
 
 const money = value => Number.isFinite(value) ? value.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2}) : '—';
 const color = value => value > 0 ? '#dc4b58' : value < 0 ? '#16a287' : '#42566f';
-const chartOption = (data, cursor, orders, stopPrice) => {
+const focusQuickOrder = node => node?.focus({preventScroll:true});
+
+function SimulationActionPopover({label,title,open,onOpenChange,type,disabled,children}) {
+    const id=useId();
+    const trigger=useRef(null);
+    const close=()=>{
+        onOpenChange(false);
+        trigger.current?.focus();
+    };
+    return <Popover trigger="click" placement="bottomRight" open={open} onOpenChange={onOpenChange} destroyOnHidden
+        content={<section id={id} className="sim-quick-order" role="dialog" aria-label={title} tabIndex={-1}
+            ref={focusQuickOrder} onKeyDown={event=>{
+                if (event.key==='Escape') {
+                    event.stopPropagation();
+                    close();
+                }
+            }}>
+            <div className="sim-quick-order-heading"><strong>{title}</strong>
+                <Button type="text" size="small" icon={<CloseOutlined/>} aria-label={`关闭${title}`} onClick={close}/>
+            </div>
+            <div className="sim-quick-order-body">{children}</div>
+        </section>}>
+        <Button ref={trigger} type={type} disabled={disabled} aria-haspopup="dialog" aria-expanded={open}
+            aria-controls={open?id:undefined}>{label}</Button>
+    </Popover>;
+}
+
+function SimulationTradeButtons({position,lots,reviewing,executeOrder,compact=false}) {
+    const validLots=Number.isInteger(lots) && lots>=1 && lots<=MAX_POSITION_LOTS;
+    return <>
+        <div className="sim-order-buttons">
+            {position ? <>
+                <Button type="primary" danger={position.direction===1} className={position.direction===-1?'sim-short':undefined}
+                    disabled={reviewing || !validLots || lots+position.size>MAX_POSITION_LOTS}
+                    onClick={()=>executeOrder(addPosition,{size:lots})}>{position.direction===1?'加多':'加空'}</Button>
+                <Button disabled={reviewing || !validLots || lots>position.size} onClick={()=>executeOrder(closePosition,{size:lots})}>减仓</Button>
+            </> : <>
+                <Button type="primary" danger disabled={reviewing || !validLots} onClick={()=>executeOrder(openPosition,{direction:1,size:lots})}>开多</Button>
+                <Button type="primary" className="sim-short" disabled={reviewing || !validLots} onClick={()=>executeOrder(openPosition,{direction:-1,size:lots})}>开空</Button>
+            </>}
+        </div>
+        {position && <>
+            {!compact && validLots && lots>position.size && <Typography.Text type="secondary">本次最多可减 {position.size} 手。</Typography.Text>}
+            <Button block={!compact} size={compact?'middle':'large'} disabled={reviewing} onClick={()=>executeOrder(closePosition)}>全部平仓</Button>
+        </>}
+    </>;
+}
+
+function SimulationStopControls({position,reviewing,stopDraft,setStopDraft,stopLotsDraft,setStopLotsDraft,changeStop,compact=false}) {
+    const id=useId();
+    const stopPriceId=`${id}-stop-price`, stopLotsId=`${id}-stop-lots`;
+    const activeStop=position.stopPrice ?? null;
+    const activeStopLots=position.stopLots ?? null;
+    const stopUnchanged=stopDraft===activeStop && stopLotsDraft===activeStopLots;
+    return <section className="sim-stop" aria-label="止损单设置">
+        <div className="sim-stop-heading">{!compact && <strong>止损单设置</strong>}
+            <Tag color={activeStop==null?'default':'orange'}>{activeStop==null?'未设置':`生效中 ${activeStop} · ${activeStopLots==null?'全部':`${activeStopLots} 手`}`}</Tag>
+        </div>
+        <div className="sim-stop-fields">
+            <div><label htmlFor={stopPriceId}>止损价</label>
+                <InputNumber id={stopPriceId} min={0} value={stopDraft} onChange={setStopDraft}
+                    disabled={reviewing} placeholder="输入价格"/></div>
+            <div><label htmlFor={stopLotsId}>止损手数</label>
+                <InputNumber id={stopLotsId} min={1} max={Number.MAX_SAFE_INTEGER} precision={0} value={stopLotsDraft}
+                    onChange={setStopLotsDraft} disabled={reviewing} placeholder="全部"/></div>
+        </div>
+        <div className="sim-stop-controls">
+            <Button disabled={reviewing || stopDraft==null || stopUnchanged} onClick={()=>changeStop(stopDraft,stopLotsDraft)}>{activeStop==null?'设置止损':'更新止损'}</Button>
+            {activeStop!=null && <Button type="link" size="small" disabled={reviewing} onClick={()=>changeStop(null)}>撤销止损</Button>}
+        </div>
+        <small>止损价须{position.direction===1?'低于':'高于'}当前收盘价，下一根 K 线起生效。手数留空或超过当时持仓时全平，成交后撤销该止损单。跳空按开盘价成交。</small>
+    </section>;
+}
+
+function SimulationOrderControls({
+    price, date, multiplier, marginRate, available, reviewing, position, stopFilled,
+    lots, setLots, executeOrder, children,
+}) {
+    const lotsId=useId();
+    return <>
+        <div className="sim-order-price"><span>{reviewing?'交易进度收盘价':'当前收盘价'}</span><strong>{money(price)}</strong><small>{date}</small></div>
+        {reviewing && <Alert type="info" showIcon message="回到最新回放位置后可继续下单"/>}
+        <div className="sim-order-row"><span>合约乘数</span><b>{multiplier} 元 / 点 / 手</b></div>
+        <div className="sim-order-row"><span>保证金率</span><b>{marginRate*100}%</b></div>
+        <div className="sim-order-row"><span>当前持仓</span><b>{position?`${position.direction===1?'多':'空'} ${position.size} 手`:'空仓'}</b></div>
+        {position && <div className="sim-order-row"><span>持仓均价</span><b>{money(position.price)}</b></div>}
+        {stopFilled && <Alert type="warning" showIcon message={`${simulationActionLabel(stopFilled)}已成交`}
+            description={`成交价 ${money(stopFilled.price)} · 止损价 ${money(stopFilled.stopPrice)} · ${stopFilled.size} 手`}/>}
+        <div className="sim-lots">
+            <label htmlFor={lotsId}>{position?'加减仓手数':'开仓手数'}</label>
+            <InputNumber id={lotsId} min={1} max={MAX_POSITION_LOTS} precision={0} value={lots} onChange={setLots} disabled={reviewing} style={{width:120}}/>
+        </div>
+        <SimulationTradeButtons position={position} lots={lots} reviewing={reviewing} executeOrder={executeOrder}/>
+        {children}
+        <p className="sim-order-note">手动下单按当前 K 线收盘价成交。加仓更新持仓均价，减仓结算所选手数并分摊开仓手续费。</p>
+        {available<0&&<Alert type="warning" showIcon message="可用资金为负" description="当前模拟不自动强平，请自行处理持仓。"/>}
+    </>;
+}
+
+const defaultReplayLegend={DKX:false};
+
+function replayLegend(candleName,selection,style) {
+    return {type:'scroll',data:[candleName,'DKX','MA20','MA55','DIF','DEA','MACD'],
+        selected:{...selection,MADKX:!!selection.DKX},...style};
+}
+
+function replayDkxSeries({dkx,madkx},end) {
+    return [
+        {name:'DKX',type:'line',data:dkx.slice(0,end),showSymbol:false,
+            lineStyle:{width:1.5,color:'#9333ea'},itemStyle:{color:'#9333ea'}},
+        {name:'MADKX',type:'line',data:madkx.slice(0,end),showSymbol:false,
+            lineStyle:{width:1.4,type:'dashed',color:'#0891b2'},itemStyle:{color:'#0891b2'}},
+    ];
+}
+
+const chartOption = (data, cursor, orders, stopPrice, dkx, legend) => {
     const end=cursor+1, dates=data.dates.slice(0,end), ohlc=data.ohlc.slice(0,end);
     const ma20=data.ma20.slice(0,end), ma55=data.ma55.slice(0,end), dif=data.dif.slice(0,end), dea=data.dea.slice(0,end), macd=data.macd.slice(0,end);
     const marks=orders.filter(order=>order.date<=data.dates[cursor]).map(order=>({name:simulationActionLabel(order),
@@ -25,7 +141,7 @@ const chartOption = (data, cursor, orders, stopPrice) => {
         itemStyle:{color:order.stopPrice!=null?'#b45309':order.action.includes('多')?'#e45360':'#24a388'}}));
     const stopLine=stopPrice==null?undefined:{silent:true,symbol:'none',data:[{yAxis:stopPrice}],
         lineStyle:{type:'dashed',color:'#b45309'},label:{position:'insideEndTop',formatter:'止损 {c}'}};
-    return {animation:false,backgroundColor:'transparent',legend:{data:['K线','MA20','MA55','DIF','DEA','MACD'],top:4,textStyle:{color:'#62738b'}},
+    return {animation:false,backgroundColor:'transparent',legend:replayLegend('K线',legend,{top:4,textStyle:{color:'#62738b'}}),
         tooltip:{trigger:'axis',axisPointer:{type:'cross'}},axisPointer:{link:[{xAxisIndex:'all'}]},
         grid:[{left:62,right:26,top:45,height:'57%'},{left:62,right:26,top:'72%',height:'16%'}],
         xAxis:[{type:'category',data:dates,scale:true,axisLabel:{show:false},axisLine:{lineStyle:{color:'#d5dfed'}}},
@@ -35,15 +151,16 @@ const chartOption = (data, cursor, orders, stopPrice) => {
         series:[{name:'K线',type:'candlestick',data:ohlc,itemStyle:{color:'#e85864',color0:'#23a589',borderColor:'#e85864',borderColor0:'#23a589'},markPoint:{symbolSize:42,data:marks},markLine:stopLine},
             {name:'MA20',type:'line',data:ma20,showSymbol:false,lineStyle:{width:1.5,color:'#e5a637'},itemStyle:{color:'#e5a637'}},
             {name:'MA55',type:'line',data:ma55,showSymbol:false,lineStyle:{width:1.5,color:'#6c86df'},itemStyle:{color:'#6c86df'}},
+            ...replayDkxSeries(dkx,end),
             {name:'MACD',type:'bar',xAxisIndex:1,yAxisIndex:1,data:macd.map(value=>({value,itemStyle:{color:value>=0?'#e85864':'#23a589'}}))},
             {name:'DIF',type:'line',xAxisIndex:1,yAxisIndex:1,data:dif,showSymbol:false,lineStyle:{width:1.3,color:'#e5a637'},itemStyle:{color:'#e5a637'}},
             {name:'DEA',type:'line',xAxisIndex:1,yAxisIndex:1,data:dea,showSymbol:false,lineStyle:{width:1.3,color:'#6c86df'},itemStyle:{color:'#6c86df'}}]};
 };
 
 
-function dailyChartOption(data) {
+function dailyChartOption(data,legend) {
     const end=data.dates.length, start=Math.max(0,end-45);
-    return {animation:false,legend:{type:'scroll',data:['日K','MA20','MA55','DIF','DEA','MACD'],top:0,textStyle:{fontSize:10,color:'#72839b'}},
+    return {animation:false,legend:replayLegend('日K',legend,{top:0,textStyle:{fontSize:10,color:'#72839b'}}),
         tooltip:{trigger:'axis',axisPointer:{type:'cross'}},axisPointer:{link:[{xAxisIndex:'all'}]},
         grid:[{left:44,right:14,top:35,height:'52%'},{left:44,right:14,top:'70%',height:'19%'}],
         xAxis:[{type:'category',data:data.dates,axisLabel:{show:false},axisLine:{lineStyle:{color:'#d9e2ee'}}},
@@ -54,6 +171,7 @@ function dailyChartOption(data) {
         series:[{name:'日K',type:'candlestick',data:data.ohlc,itemStyle:{color:'#e85864',color0:'#23a589',borderColor:'#e85864',borderColor0:'#23a589'}},
             {name:'MA20',type:'line',data:data.ma20,showSymbol:false,lineStyle:{width:1.2,color:'#e5a637'},itemStyle:{color:'#e5a637'}},
             {name:'MA55',type:'line',data:data.ma55,showSymbol:false,lineStyle:{width:1.2,color:'#6c86df'},itemStyle:{color:'#6c86df'}},
+            ...replayDkxSeries(data,end),
             {name:'MACD',type:'bar',xAxisIndex:1,yAxisIndex:1,data:data.macd.map(value=>({value,itemStyle:{color:value>=0?'#e85864':'#23a589'}}))},
             {name:'DIF',type:'line',xAxisIndex:1,yAxisIndex:1,data:data.dif,showSymbol:false,lineStyle:{width:1,color:'#e5a637'},itemStyle:{color:'#e5a637'}},
             {name:'DEA',type:'line',xAxisIndex:1,yAxisIndex:1,data:data.dea,showSymbol:false,lineStyle:{width:1,color:'#6c86df'},itemStyle:{color:'#6c86df'}}]};
@@ -66,8 +184,10 @@ export default function SimulatedMarketPage() {
     const [contractReload,setContractReload]=useState(0);
     const {only159Contracts}=useBacktest();
     const [loading,setLoading]=useState(false), [market,setMarket]=useState(null);
+    const [hourLegend,setHourLegend]=useState(defaultReplayLegend), [dailyLegend,setDailyLegend]=useState(defaultReplayLegend);
     const [replay,setReplay]=useState({cursor:0,account:null});
     const {cursor,account}=replay;
+    const [quickPanel,setQuickPanel]=useState(null);
     const [reviewCursor,setReviewCursor]=useState(null);
     const [daily,setDaily]=useState(null), [dailyLoading,setDailyLoading]=useState(false), [dailyError,setDailyError]=useState('');
     const [playing,setPlaying]=useState(false), [lots,setLots]=useState(1), [speed,setSpeed]=useState(800), [session,setSession]=useState(null);
@@ -149,7 +269,10 @@ export default function SimulatedMarketPage() {
             setStopDraft(null);
             setStopLotsDraft(null);
         }
-        if (!hasPosition) setLots(1);
+        if (!hasPosition) {
+            setLots(1);
+            setQuickPanel(current=>current==='stop'?null:current);
+        }
     },[hasPosition,stopFilled]);
     const loadDaily = (symbol, startDate, dataProvider, dataSource, cancel) => {
         setDaily(null);setDailyError('');setDailyLoading(true);
@@ -160,6 +283,7 @@ export default function SimulatedMarketPage() {
     };
     const resetReplay = (source, settings) => {
         setPlaying(false);
+        setQuickPanel(null);
         setReplay({cursor:source.start_index,account:newAccount(settings.initial_cash)});
         setReviewCursor(null);
         setStopDraft(null);
@@ -185,10 +309,7 @@ export default function SimulatedMarketPage() {
     const price=market?.ohlc[cursor]?.[1], view=account&&session?accountView(account,price,market.multiplier,session.margin_rate):null;
     const visibleCursor=reviewCursor ?? cursor;
     const reviewing=reviewCursor!==null;
-    const activeStop=position?.stopPrice ?? null;
-    const activeStopLots=position?.stopLots ?? null;
-    const stopUnchanged=stopDraft===activeStop && stopLotsDraft===activeStopLots;
-    const visibleStop=reviewing ? null : activeStop;
+    const visibleStop=reviewing ? null : position?.stopPrice;
     const alreadyRecorded=savedSnapshot?.cursor===cursor && savedSnapshot.account===account;
     const recordSimulation = async () => {
         if (saving || loading || reviewing || alreadyRecorded) return;
@@ -211,8 +332,13 @@ export default function SimulatedMarketPage() {
         }
     };
     const orderHistory=account?.orders;
-    const option=useMemo(()=>market&&orderHistory ? chartOption(market,visibleCursor,orderHistory,visibleStop) : null,[market,visibleCursor,orderHistory,visibleStop]);
+    const hourDkx=useMemo(()=>market ? calculateDkx(market.ohlc) : null,[market]);
+    const option=useMemo(()=>market&&orderHistory ? chartOption(market,visibleCursor,orderHistory,visibleStop,hourDkx,hourLegend) : null,
+        [market,visibleCursor,orderHistory,visibleStop,hourDkx,hourLegend]);
     const dailyView=useMemo(()=>buildReplayDaily(market,daily,visibleCursor),[market,daily,visibleCursor]);
+    const dailyOption=useMemo(()=>dailyView ? dailyChartOption(dailyView,dailyLegend) : null,[dailyView,dailyLegend]);
+    const hourChartEvents=useMemo(()=>({legendselectchanged:event=>setHourLegend(event.selected)}),[]);
+    const dailyChartEvents=useMemo(()=>({legendselectchanged:event=>setDailyLegend(event.selected)}),[]);
     const stepBackward = () => {
         setPlaying(false);
         setReviewCursor(visibleCursor-1);
@@ -251,7 +377,14 @@ export default function SimulatedMarketPage() {
             message.error(error.message);
         }
     };
-    const validLots=Number.isInteger(lots) && lots >= 1 && lots <= MAX_POSITION_LOTS;
+    const changeQuickPanel = (panel,open) => setQuickPanel(current=>open?panel:current===panel?null:current);
+    const stopControlProps={position,reviewing,stopDraft,setStopDraft,stopLotsDraft,setStopLotsDraft,changeStop};
+    const orderControls=view && <SimulationOrderControls price={price} date={market.dates[cursor]}
+        multiplier={market.multiplier} marginRate={session.margin_rate} available={view.available}
+        reviewing={reviewing} position={position} stopFilled={stopFilled}
+        lots={lots} setLots={setLots} executeOrder={executeOrder}>
+        {position && <SimulationStopControls {...stopControlProps}/>}
+    </SimulationOrderControls>;
     const columns=[{title:'时间',dataIndex:'date',width:165},{title:'操作',dataIndex:'action',width:100,render:(action,order)=><Tag color={order.stopPrice!=null?'orange':action.includes('多')?'red':'green'}>{simulationActionLabel(order)}</Tag>},
         {title:'成交价',dataIndex:'price',width:100},{title:'手数',dataIndex:'size',width:70},{title:'手续费',dataIndex:'fee',width:100,render:money},
         {title:'本次净盈亏',dataIndex:'pnl',width:120,render:v=>v==null?'—':<span style={{color:color(v)}}>{money(v)}</span>}];
@@ -309,51 +442,28 @@ export default function SimulatedMarketPage() {
                     {reviewing && <Button onClick={()=>setReviewCursor(null)}>回到最新</Button>}
                     <Button type="primary" ghost disabled={reviewing || atEnd} icon={playing?<PauseCircleOutlined/>:<PlayCircleOutlined/>} onClick={()=>setPlaying(v=>!v)}>{playing?'暂停':'自动播放'}</Button>
                     <Select value={speed} onChange={setSpeed} style={{width:110}} options={[{value:1500,label:'慢速'},{value:800,label:'正常'},{value:300,label:'快速'}]}/>
-                    <Button icon={<ReloadOutlined/>} disabled={saving || loading} onClick={()=>resetReplay(market,session)}>重新模拟</Button></Space>
-                    <span>{reviewing?'正在回看历史行情':atEnd?'已到最后一根行情':'未来行情尚未显示'}</span></div>
-                <ReactECharts option={option} notMerge style={{height:570}}/>
-            </Card></Col><Col xs={24} xl={7} xxl={6}><div className="sim-side-stack"><Card className="sim-card sim-daily" title="同步日线" extra={<Tag color="blue">日线</Tag>}>
-                {dailyLoading ? <div className="sim-daily-placeholder">正在加载日线…</div> : dailyError ? <Alert type="warning" showIcon message="日线暂不可用" description={<><div>{dailyError}</div><Button type="link" size="small" onClick={()=>loadDaily(session.symbol,market.dates[market.start_index].slice(0,10),market.data_info.provider || 'tqsdk',session.data_source || 'main',controller.current)}>重新加载日线</Button></>}/> : dailyView ? <><div className="sim-daily-caption"><strong>{dailyView.day}{dailyView.estimated?'（暂估）':''}</strong><span>进行中 · 已计入 {dailyView.currentBars} 根60分钟线</span></div><ReactECharts option={dailyChartOption(dailyView)} notMerge style={{height:310}}/><div className="sim-daily-note">当日日线由已显示的60分钟行情合成；夜盘归入下一交易日，不包含未来价格。{dailyView.estimated?' 暂无后续交易日历，夜盘日期暂估。':''}</div></> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无日线数据"/>}
-            </Card><Card className="sim-card sim-order" title="模拟下单" extra={<Tag color="processing">模拟</Tag>}>
-                <div className="sim-order-price"><span>{reviewing?'交易进度收盘价':'当前收盘价'}</span><strong>{money(price)}</strong><small>{market.dates[cursor]}</small></div>
-                {reviewing && <Alert type="info" showIcon message="回到最新回放位置后可继续下单"/>}
-                <div className="sim-order-row"><span>合约乘数</span><b>{market.multiplier} 元 / 点 / 手</b></div><div className="sim-order-row"><span>保证金率</span><b>{session.margin_rate*100}%</b></div>
-                <div className="sim-order-row"><span>当前持仓</span><b>{position?`${position.direction===1?'多':'空'} ${position.size} 手`:'空仓'}</b></div>
-                {position && <div className="sim-order-row"><span>持仓均价</span><b>{money(position.price)}</b></div>}
-                {stopFilled && <Alert type="warning" showIcon message={`${simulationActionLabel(stopFilled)}已成交`}
-                    description={`成交价 ${money(stopFilled.price)} · 止损价 ${money(stopFilled.stopPrice)} · ${stopFilled.size} 手`}/>}
-                <div className="sim-lots"><label htmlFor="sim-order-lots">{position?'加减仓手数':'开仓手数'}</label><InputNumber id="sim-order-lots" min={1} max={MAX_POSITION_LOTS} precision={0} value={lots} onChange={setLots} disabled={reviewing} style={{width:120}}/></div>
-                {position ? <>
-                    <div className="sim-order-buttons">
-                        <Button type="primary" danger={position.direction===1} className={position.direction===-1?'sim-short':undefined}
-                            disabled={reviewing || !validLots || lots+position.size>MAX_POSITION_LOTS}
-                            onClick={()=>executeOrder(addPosition,{size:lots})}>{position.direction===1?'加多':'加空'}</Button>
-                        <Button disabled={reviewing || !validLots || lots>position.size} onClick={()=>executeOrder(closePosition,{size:lots})}>减仓</Button>
+                    <Button icon={<ReloadOutlined/>} disabled={saving || loading} onClick={()=>resetReplay(market,session)}>重新模拟</Button>
+                    <SimulationActionPopover label="模拟下单" title="快捷模拟下单" type="primary"
+                        open={quickPanel==='order'} onOpenChange={open=>changeQuickPanel('order',open)}>
+                        {orderControls}
+                    </SimulationActionPopover>
+                    <div className="sim-trade-shortcuts" role="group" aria-label="下单快捷按钮">
+                        <label htmlFor="sim-shortcut-lots">手数</label>
+                        <InputNumber id="sim-shortcut-lots" min={1} max={MAX_POSITION_LOTS} precision={0} value={lots}
+                            onChange={setLots} disabled={reviewing} style={{width:76}}/>
+                        <SimulationTradeButtons compact position={position} lots={lots} reviewing={reviewing} executeOrder={executeOrder}/>
+                        {position && <SimulationActionPopover label="止损" title="快捷止损" disabled={reviewing}
+                            open={quickPanel==='stop'} onOpenChange={open=>changeQuickPanel('stop',open)}>
+                            <SimulationStopControls compact {...stopControlProps}/>
+                        </SimulationActionPopover>}
                     </div>
-                    {validLots && lots>position.size && <Typography.Text type="secondary">本次最多可减 {position.size} 手。</Typography.Text>}
-                    <Button block size="large" disabled={reviewing} onClick={()=>executeOrder(closePosition)}>全部平仓</Button>
-                    <section className="sim-stop" aria-label="止损单设置">
-                        <div className="sim-stop-heading"><strong>止损单设置</strong><Tag color={activeStop==null?'default':'orange'}>{activeStop==null?'未设置':`生效中 ${activeStop} · ${activeStopLots==null?'全部':`${activeStopLots} 手`}`}</Tag></div>
-                        <div className="sim-stop-fields">
-                            <div><label htmlFor="sim-stop-price">止损价</label>
-                                <InputNumber id="sim-stop-price" min={0} value={stopDraft} onChange={setStopDraft}
-                                    disabled={reviewing} placeholder="输入价格"/></div>
-                            <div><label htmlFor="sim-stop-lots">止损手数</label>
-                                <InputNumber id="sim-stop-lots" min={1} max={Number.MAX_SAFE_INTEGER} precision={0} value={stopLotsDraft}
-                                    onChange={setStopLotsDraft} disabled={reviewing} placeholder="全部"/></div>
-                        </div>
-                        <div className="sim-stop-controls">
-                            <Button disabled={reviewing || stopDraft==null || stopUnchanged} onClick={()=>changeStop(stopDraft,stopLotsDraft)}>{activeStop==null?'设置止损':'更新止损'}</Button>
-                            {activeStop!=null && <Button type="link" size="small" disabled={reviewing} onClick={()=>changeStop(null)}>撤销止损</Button>}
-                        </div>
-                        <small>止损价须{position.direction===1?'低于':'高于'}当前收盘价，下一根 K 线起生效。手数留空或超过当时持仓时全平，成交后撤销该止损单。跳空按开盘价成交。</small>
-                    </section>
-                </> : <div className="sim-order-buttons">
-                    <Button type="primary" danger disabled={reviewing || !validLots} onClick={()=>executeOrder(openPosition,{direction:1,size:lots})}>开多</Button>
-                    <Button type="primary" className="sim-short" disabled={reviewing || !validLots} onClick={()=>executeOrder(openPosition,{direction:-1,size:lots})}>开空</Button>
-                </div>}
-                <p className="sim-order-note">手动下单按当前 K 线收盘价成交。加仓更新持仓均价，减仓结算所选手数并分摊开仓手续费。</p>
-                {view.available<0&&<Alert type="warning" showIcon message="可用资金为负" description="当前模拟不自动强平，请自行处理持仓。"/>}
+                </Space>
+                    <span>{reviewing?'正在回看历史行情':atEnd?'已到最后一根行情':'未来行情尚未显示'}</span></div>
+                <ReactECharts option={option} notMerge onEvents={hourChartEvents} style={{height:570}}/>
+            </Card></Col><Col xs={24} xl={7} xxl={6}><div className="sim-side-stack"><Card className="sim-card sim-daily" title="同步日线" extra={<Tag color="blue">日线</Tag>}>
+                {dailyLoading ? <div className="sim-daily-placeholder">正在加载日线…</div> : dailyError ? <Alert type="warning" showIcon message="日线暂不可用" description={<><div>{dailyError}</div><Button type="link" size="small" onClick={()=>loadDaily(session.symbol,market.dates[market.start_index].slice(0,10),market.data_info.provider || 'tqsdk',session.data_source || 'main',controller.current)}>重新加载日线</Button></>}/> : dailyView ? <><div className="sim-daily-caption"><strong>{dailyView.day}{dailyView.estimated?'（暂估）':''}</strong><span>进行中 · 已计入 {dailyView.currentBars} 根60分钟线</span></div><ReactECharts option={dailyOption} notMerge onEvents={dailyChartEvents} style={{height:310}}/><div className="sim-daily-note">当日日线由已显示的60分钟行情合成；夜盘归入下一交易日，不包含未来价格。{dailyView.estimated?' 暂无后续交易日历，夜盘日期暂估。':''}</div></> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无日线数据"/>}
+            </Card><Card className="sim-card sim-order" title="模拟下单" extra={<Tag color="processing">模拟</Tag>}>
+                {orderControls}
             </Card></div></Col></Row>
             <Card className="sim-card" title="模拟成交记录" extra={`${account.orders.length} 笔`}><Table rowKey={(_,index)=>index} columns={columns} dataSource={account.orders} pagination={{pageSize:8,hideOnSinglePage:true}} scroll={{x:650}} locale={{emptyText:'暂无模拟成交'}}/></Card>
             <Alert type="info" showIcon message="模拟口径" description="按所选来源的 K 线时间回放，手动下单按收盘价成交，止损单按触发价或跳空开盘价成交。净盈亏包含开平仓手续费，保证金按当前价格估算，不另计滑点、不自动强平。点「记录模拟」保存当前进度、持仓和成交，同一次模拟再次记录会更新原条目。离开页面后可查看已保存记录。"/>

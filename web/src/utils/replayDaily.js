@@ -1,3 +1,5 @@
+import {calculateDkx} from './dkx.js';
+
 // Construct the in-progress daily bar only from candles already revealed by replay.
 function shiftDay(day, offset) {
     const value=new Date(`${day}T00:00:00Z`);
@@ -59,5 +61,6 @@ export function buildReplayDaily(market, daily, cursor) {
     if(!visible.length) return null;
     const current=[visible[0][0],visible.at(-1)[1],Math.min(...visible.map(bar=>bar[2])),Math.max(...visible.map(bar=>bar[3]))];
     dates.push(day);bars.push(current);
-    return {day,dates,ohlc:bars,ma20:movingAverage(bars,20),ma55:movingAverage(bars,55),...calculateMacd(bars),currentBars:visible.length,estimated};
+    return {day,dates,ohlc:bars,ma20:movingAverage(bars,20),ma55:movingAverage(bars,55),
+        ...calculateMacd(bars),...calculateDkx(bars),currentBars:visible.length,estimated};
 }
