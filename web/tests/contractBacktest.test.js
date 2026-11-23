@@ -83,3 +83,11 @@ test('saving a contract batch keeps actual contract IDs, dates and metrics indep
     assert.deepEqual(requests.map(item => item.detail_data.backtest_request.start_date), ['2025-12-01', '2026-08-01']);
     assert(requests.every(item => item.strategy_name === 'MA20MA55ShortOnlyStrategy'));
 });
+
+
+test('contract backtests retain the selected GM provider',()=>{
+    const request=applyContractBacktest({symbol:'JM0',market_type:'futures',data_provider:'gm'},'2701');
+    assert.equal(request.data_provider,'gm');
+    assert.equal(request.symbol,'JM2701');
+    assert.equal(request.start_date,'2026-08-01');
+});

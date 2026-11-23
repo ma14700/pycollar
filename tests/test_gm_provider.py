@@ -48,6 +48,22 @@ class GMProviderTests(unittest.TestCase):
                 gm.fetch_gm_data('JM0','daily','2024-01-01','2025-03-01','main','2024-01-01')
             self.assertEqual(worker.call_count,1)
 
+    def test_default_daily_window_asks_for_long_history_and_accepts_permissions_floor(self):
+        from copy import deepcopy
+
+        calls = []
+        def respond(request):
+            calls.append(deepcopy(request))
+            if len(calls) == 1:
+                raise ValueError('掘金数据权限不足：查询起始日期不早于 2025-02-01')
+            return rows(['2025-02-03', '2025-02-04'])
+
+        with patch.object(gm, 'run_worker', side_effect=respond):
+            frame = gm.fetch_gm_data('JM0', 'daily', end_date='2025-03-01')
+        self.assertEqual(pd.Timestamp(calls[0]['end']) - pd.Timestamp(calls[0]['start']), pd.Timedelta(days=432))
+        self.assertEqual(calls[1]['start'], '2025-02-01T00:00:00')
+        self.assertIn('预热数据受账号权限限制', frame.attrs['data_info']['note'])
+
     def test_backtest_uses_gm_index_and_retains_metadata(self):
         dates=pd.bdate_range(end=pd.Timestamp.now().normalize()-pd.Timedelta(days=1),periods=90).strftime('%Y-%m-%d')
         with patch.object(gm,'run_worker',return_value=rows(dates)) as worker, contextlib.redirect_stdout(io.StringIO()):
@@ -59,14 +75,26 @@ class GMProviderTests(unittest.TestCase):
         self.assertEqual(result['data_info']['data_source'],'weighted')
         self.assertEqual(result['kline_data']['values'][-1][1],100)
 
-    def test_no_fallback_on_gm_errors_or_stock(self):
+    def test_no_fallback_on_gm_errors(self):
         with patch.object(gm,'run_worker',side_effect=ValueError('权限不足')), \
              patch.object(data_loader,'fetch_futures_data') as fallback:
             with self.assertRaisesRegex(ValueError,'权限不足'):
                 data_loader.fetch_data('JM0','daily',data_provider='gm')
             fallback.assert_not_called()
-        with self.assertRaisesRegex(ValueError,'仅支持期货'):
-            data_loader.fetch_data('sh600000','daily',market_type='stock',data_provider='gm')
+        self.assertEqual(gm.gm_symbol('sh600000', market_type='stock'), 'SHSE.600000')
+        self.assertEqual(gm.gm_symbol('sz000001', market_type='stock'), 'SZSE.000001')
+        self.assertEqual(gm.gm_symbol('bj430047', market_type='stock'), 'BJSE.430047')
+        dates = pd.bdate_range(end=pd.Timestamp.now().normalize()-pd.Timedelta(days=1), periods=10).strftime('%Y-%m-%d')
+        with patch.object(gm,'run_worker',return_value=rows(dates)) as worker:
+            frame = data_loader.fetch_data('sh600000','daily',market_type='stock',data_provider='gm')
+        self.assertEqual(worker.call_args.args[0]['symbol'],'SHSE.600000')
+        self.assertIn('未复权', frame.attrs['data_info']['note'])
+
+    def test_contract_catalog_uses_gm_and_filters_actual_instruments(self):
+        with patch.object(gm, 'run_worker', return_value=['DCE.jm2701','DCE.jm2605','DCE.j2701']) as worker:
+            contracts = gm.fetch_gm_contracts('JM0')
+        self.assertEqual(worker.call_args.args[0], {'action':'contracts','exchange':'DCE'})
+        self.assertTrue({'2701','2605'}.issubset({item['value'] for item in contracts}))
 
     def test_history_requests_are_bounded_to_avoid_provider_truncation(self):
         calls=[]

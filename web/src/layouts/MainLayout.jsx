@@ -30,6 +30,8 @@ const ROUTE_META = {
   '/backtest': { key: '/backtest', label: '策略回测' },
   '/tomorrow-strategy': { key: '/tomorrow-strategy', label: '明日策略' },
   '/symbol-scan': { key: '/symbol-scan', label: '品种扫描' },
+  '/simulated-market': { key: '/simulated-market', label: '模拟交易盘面' },
+  '/simulation-history': { key: '/simulation-history', label: '模拟记录' },
   '/history': { key: '/history', label: '回测记录' },
   '/logs': { key: '/logs', label: '交易日志' },
   '/candle-compare': { key: '/candle-compare', label: 'K线对比' },
@@ -46,7 +48,10 @@ const MainLayout = () => {
   const [collapsed, setCollapsed] = useState(false);
 
   const currentPath = location.pathname === '/' ? '/backtest' : location.pathname;
-  const activeRoute = ROUTE_META[currentPath] || ROUTE_META['/backtest'];
+  const normalizedPath = currentPath.startsWith('/simulation-history')
+    ? '/simulation-history'
+    : currentPath;
+  const activeRoute = ROUTE_META[normalizedPath] || ROUTE_META['/backtest'];
 
   const menuItems = [
     {
@@ -56,6 +61,14 @@ const MainLayout = () => {
         { key: '/backtest', icon: <SlidersOutlined />, label: '策略回测' },
         { key: '/tomorrow-strategy', icon: <BulbOutlined />, label: '明日策略' },
         { key: '/symbol-scan', icon: <ScanOutlined />, label: '品种扫描' },
+      ],
+    },
+    {
+      type: 'group',
+      label: collapsed ? '' : '模拟交易',
+      children: [
+        { key: '/simulated-market', icon: <FundViewOutlined />, label: '模拟交易盘面' },
+        { key: '/simulation-history', icon: <HistoryOutlined />, label: '模拟记录' },
       ],
     },
     {
@@ -145,7 +158,6 @@ const MainLayout = () => {
           </Tooltip>
         </div>
       </Header>
-
       <Layout className="app-body">
         <Sider
           width={216}

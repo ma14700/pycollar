@@ -1,0 +1,105 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {buildReplayDaily,replayTradingDay} from '../src/utils/replayDaily.js';
+import {calculateDkx} from '../src/utils/dkx.js';
+
+test('night session advances to next trading date across weekends and holidays',()=>{
+    const days=['2026-09-30','2026-10-09','2026-10-12'];
+    assert.equal(replayTradingDay('2026-09-30 21:00:00',days),'2026-10-09');
+    assert.equal(replayTradingDay('2026-10-09 09:00:00',days),'2026-10-09');
+    assert.equal(replayTradingDay('2026-10-09 21:00:00',days),'2026-10-12');
+    assert.equal(replayTradingDay('2026-10-12 21:00:00',days),'2026-10-13');
+});
+
+test('daily candle evolves only from revealed 60-minute bars and hides future daily data',()=>{
+    const daily={dates:['2026-10-08','2026-10-09','2026-10-12'],ohlc:[[80,82,78,84],[100,999,90,1000],[200,300,190,310]]};
+    const market={dates:['2026-10-08 21:00:00','2026-10-08 22:00:00','2026-10-09 09:00:00','2026-10-09 10:00:00'],
+        ohlc:[[100,102,99,103],[102,104,101,105],[104,101,100,106],[101,190,99,200]]};
+    const first=buildReplayDaily(market,daily,0), third=buildReplayDaily(market,daily,2);
+    assert.deepEqual(first.dates,['2026-10-08','2026-10-09']);
+    assert.deepEqual(first.ohlc.at(-1),[100,102,99,103]);
+    assert.deepEqual(third.ohlc.at(-1),[100,101,99,106]);
+    assert.equal(third.currentBars,3);
+    assert.equal(third.estimated,false);
+    assert.ok(!third.ohlc.flat().includes(999));
+    assert.ok(!third.ohlc.flat().includes(190));
+});
+
+test('partial daily moving averages use preceding daily closes and current close',()=>{
+    const dates=Array.from({length:60},(_,i)=>new Date(Date.UTC(2026,0,i+1)).toISOString().slice(0,10));
+    const daily={dates,ohlc:dates.map((_,i)=>[i+1,i+1,i+1,i+1])};
+    const day=dates[55], market={dates:[`${day} 09:00:00`],ohlc:[[100,100,100,100]]};
+    const result=buildReplayDaily(market,daily,0);
+    assert.equal(result.ma20.at(-1),(Array.from({length:19},(_,i)=>37+i).reduce((a,b)=>a+b,0)+100)/20);
+    assert.equal(result.ma55.at(-1),(Array.from({length:54},(_,i)=>2+i).reduce((a,b)=>a+b,0)+100)/55);
+});
+
+
+test('night dates without a later observed trading day are marked as estimated',()=>{
+    const daily={dates:['2026-10-09'],ohlc:[[100,100,100,100]]};
+    const market={dates:['2026-10-09 21:00:00'],ohlc:[[100,101,99,102]]};
+    const result=buildReplayDaily(market,daily,0);
+    assert.equal(result.day,'2026-10-12');
+    assert.equal(result.estimated,true);
+});
+
+test('Friday night, Saturday after midnight and Monday morning build one daily candle',()=>{
+    const daily={dates:['2026-11-20','2026-11-23'],ohlc:[[90,91,89,92],[100,999,80,1000]]};
+    const market={dates:['2026-11-20 21:00:00','2026-11-21 00:00:00','2026-11-21 02:00:00','2026-11-23 09:00:00'],
+        ohlc:[[100,102,99,103],[102,101,98,105],[101,104,100,106],[104,107,103,108]]};
+    for(const [cursor, close, high] of [[1,101,105],[2,104,106],[3,107,108]]){
+        const result=buildReplayDaily(market,daily,cursor);
+        assert.deepEqual(result.dates,['2026-11-20','2026-11-23']);
+        assert.deepEqual(result.ohlc.at(-1),[100,close,98,high]);
+        assert.equal(result.currentBars,cursor+1);
+    }
+    const noCalendar={dates:daily.dates.slice(0,1),ohlc:daily.ohlc.slice(0,1)};
+    const estimated=buildReplayDaily(market,noCalendar,2);
+    assert.equal(estimated.day,'2026-11-23');
+    assert.equal(estimated.estimated,true);
+    assert.equal(estimated.currentBars,3);
+});
+
+
+test('daily MACD matches the replay EMA convention and uses only the current visible close',()=>{
+    const dates=Array.from({length:60},(_,i)=>new Date(Date.UTC(2026,0,i+1)).toISOString().slice(0,10));
+    const daily={dates,ohlc:dates.map((_,i)=>[i+1,i+1,i+1,i+1])};
+    const day=dates[55];
+    const market={dates:[`${day} 09:00:00`,`${day} 10:00:00`],ohlc:[[100,100,99,101],[100,110,99,111]]};
+    const first=buildReplayDaily(market,daily,0), next=buildReplayDaily(market,daily,1);
+    assert.equal(first.dif[24],null);
+    assert.equal(first.dea[32],null);
+    assert.ok(Math.abs(first.dif[25]-5.259225480173228)<1e-10);
+    assert.ok(Math.abs(first.dea[33]-5.737527795403894)<1e-10);
+    assert.ok(Math.abs(first.macd[33]-0.5971045543844262)<1e-10);
+    assert.ok(Math.abs(first.dif.at(-1)-10.329148076023841)<1e-10);
+    assert.ok(Math.abs(first.dea.at(-1)-7.438097169799349)<1e-10);
+    assert.ok(Math.abs(first.macd.at(-1)-5.782101812448985)<1e-10);
+    assert.deepEqual(first.macd.slice(0,-1),next.macd.slice(0,-1));
+    assert.notEqual(first.macd.at(-1),next.macd.at(-1));
+});
+
+test('DKX uses ascending 20-bar weights and MADKX waits for ten DKX values',()=>{
+    const bars=Array.from({length:30},(_,index)=>Array(4).fill(index+1));
+    const {dkx,madkx}=calculateDkx(bars);
+    assert.ok(dkx.slice(0,19).every(value=>value===null));
+    assert.ok(madkx.slice(0,28).every(value=>value===null));
+    assert.equal(dkx[19],2870/210);
+    assert.ok(Math.abs(madkx[28]-(2870/210+4.5))<1e-10);
+    assert.deepEqual(calculateDkx(bars.slice(0,29)).madkx,madkx.slice(0,29));
+});
+
+test('daily DKX and MADKX use the revealed OHLC and exclude the official close for the replay day',()=>{
+    const dates=Array.from({length:31},(_,index)=>new Date(Date.UTC(2026,0,index+1)).toISOString().slice(0,10));
+    const daily={dates,ohlc:dates.map((_,index)=>Array(4).fill(index<29?100:999))};
+    const day=dates[29];
+    const market={dates:[`${day} 09:00:00`,`${day} 10:00:00`],ohlc:[[100,102,99,104],[102,105,98,107]]};
+    const first=buildReplayDaily(market,daily,0), next=buildReplayDaily(market,daily,1);
+    const expectedFirst=(100*190+(609/6)*20)/210;
+    const expectedNext=(100*190+(620/6)*20)/210;
+    assert.ok(Math.abs(first.dkx.at(-1)-expectedFirst)<1e-10);
+    assert.ok(Math.abs(next.dkx.at(-1)-expectedNext)<1e-10);
+    assert.ok(Math.abs(first.madkx.at(-1)-((900+expectedFirst)/10))<1e-10);
+    assert.ok(Math.abs(next.madkx.at(-1)-((900+expectedNext)/10))<1e-10);
+    assert.deepEqual(first.dkx.slice(0,-1),next.dkx.slice(0,-1));
+});

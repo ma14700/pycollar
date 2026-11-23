@@ -9,6 +9,10 @@ import datetime
 def collect(request):
     from gm.api import history, history_n, set_token
     set_token(request['token'])
+    if request['action'] == 'contracts':
+        from gm.api import get_instruments, SEC_TYPE_FUTURE
+        frame = get_instruments(exchanges=request['exchange'], sec_types=SEC_TYPE_FUTURE, skip_suspended=False, fields='symbol', df=True)
+        return {'rows': frame['symbol'].tolist()}
     fields = 'symbol,open,high,low,close,volume,position,bob,eob'
     if request['action'] == 'quote':
         frame = history_n(symbol=request['symbol'], frequency='1d', count=5, fields=fields, df=True)

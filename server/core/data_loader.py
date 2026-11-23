@@ -135,10 +135,35 @@ def fetch_data(symbol, period='5', market_type='futures', start_date=None, end_d
                                  cache_contract=True, required_start_date=required_start_date, **extra)
         return fetch_tq_data(symbol, period, start_date, end_date, data_source, **extra)
     if data_provider == 'gm':
-        if market_type != 'futures':
-            raise ValueError('掘金数据源目前仅支持期货')
         from .gm_provider import fetch_gm_data
-        return fetch_gm_data(symbol, period, start_date, end_date, data_source, required_start_date)
+        if use_cache:
+            from .tq_provider import completed_weekly_bars
+            source_period = 'daily' if period == 'weekly' else period
+            # Cache a complete response through the present. Restrict the returned
+            # frame afterwards so a partial historical download cannot falsely
+            # claim coverage through an expired contract's delivery date.
+            def load_gm_contract():
+                return fetch_gm_data(symbol, source_period, start_date, None, data_source, required_start_date)
+            frame = MarketCache().candles('gm', symbol, source_period, load_gm_contract,
+                start_date=start_date, end_date=end_date, required_start_date=required_start_date,
+                full_series=period == 'weekly')
+            info = frame.attrs.get('data_info', {}).copy()
+            if period == 'weekly':
+                frame = completed_weekly_bars(frame)
+                if start_date:
+                    frame = frame.loc[frame.index >= pd.Timestamp(start_date)]
+                if end_date:
+                    frame = frame.loc[frame.index < pd.Timestamp(end_date) + pd.Timedelta(days=1)]
+            if frame.empty:
+                raise ValueError('所选日期没有该合约的已完成行情')
+            info.update(provider='gm', provider_name='掘金量化', symbol=symbol,
+                        data_source=data_source, period=period, bars=len(frame),
+                        start=str(frame.index.min()), end=str(frame.index.max()),
+                        note='具体合约已完成行情按需保存到本地，仅在覆盖不足时请求掘金。' + info.get('note', ''))
+            frame.attrs['data_info'] = info
+            return frame
+        return fetch_gm_data(symbol, period, start_date, end_date, data_source, required_start_date,
+                             **({'market_type': market_type} if market_type != 'futures' else {}))
     if data_provider != 'akshare':
         raise ValueError('不支持的行情供应商')
     if market_type == 'stock':

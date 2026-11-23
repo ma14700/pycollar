@@ -121,22 +121,25 @@ class MarketCache:
             connection.close()
 
     def _state(self, connection, key):
-        rows = connection.execute('''SELECT lower_bound, upper_bound, first_bar, last_bar, bar_count, metadata
+        rows = connection.execute('''SELECT lower_bound, upper_bound, first_bar, last_bar, bar_count, metadata, checked_at
             FROM candle_coverage WHERE provider=? AND symbol=? AND period=? ORDER BY id''', key).fetchall()
-        intervals, metadata = [], {}
-        for lower, upper, first, last, count, payload in rows:
+        intervals, metadata, warmup_checks = [], {}, []
+        for lower, upper, first, last, count, payload, checked_at in rows:
             actual = connection.execute('''SELECT COUNT(*) FROM contract_candles
                 WHERE provider=? AND symbol=? AND period=? AND timestamp BETWEEN ? AND ?''', (*key, first, last)).fetchone()[0]
             if actual == count:
                 intervals.append((lower, upper))
-                metadata.update(json.loads(payload))
+                info = json.loads(payload)
+                metadata.update(info)
+                if 'cache_requested_warmup' in info:
+                    warmup_checks.append((info['cache_requested_warmup'], lower, upper, checked_at))
         merged = []
         for lower, upper in sorted(intervals):
             if merged and lower <= merged[-1][1]:
                 merged[-1] = (merged[-1][0], max(upper, merged[-1][1]))
             else:
                 merged.append((lower, upper))
-        return merged, metadata
+        return merged, metadata, warmup_checks
 
     def _covered_interval(self, intervals, start, end):
         lower = min(_seconds(start), end) if start is not None else None
@@ -153,10 +156,19 @@ class MarketCache:
             cutoff = _seconds(_cutoff(now, period))
             end = min(_seconds(_timestamp(end_date) + pd.Timedelta(days=1)), cutoff) if end_date else cutoff
             required_start = required_start_date if required_start_date is not None else start_date
+            warmup = _seconds(start_date) if provider == 'gm' and start_date else None
             with self._connect() as connection:
-                intervals, metadata = self._state(connection, key)
+                intervals, metadata, warmup_checks = self._state(connection, key)
                 covered = self._covered_interval(intervals, required_start, end)
-                hit = covered is not None
+                # A short download cannot satisfy a longer warmup. Briefly reuse
+                # a verified attempt if the provider returned a shorter prefix.
+                hit = covered is not None and (
+                    warmup is None or covered[0] <= warmup or any(
+                        requested <= warmup and covered[0] <= lower < end <= upper
+                        and time.time() - checked_at < 3600
+                        for requested, lower, upper, checked_at in warmup_checks
+                    )
+                )
                 status = 'hit'
                 downloaded = 0
                 if not hit:
@@ -167,6 +179,14 @@ class MarketCache:
                     # Each loader returns its complete available rolling series, before date slicing.
                     first, last = _seconds(fresh.index.min()), _seconds(fresh.index.max())
                     lower = LOWER_BOUND if info.get('history_complete') else first
+                    if provider == 'gm' and 'queried_start' in info:
+                        queried_start = _seconds(info['queried_start'])
+                        # A completed query can start shortly before the first bar
+                        # over weekends and holidays. Longer gaps remain unverified.
+                        if 0 <= first - queried_start <= 10 * 86400:
+                            lower = min(lower, queried_start)
+                        if warmup is not None:
+                            info['cache_requested_warmup'] = warmup
                     upper = UPPER_BOUND if _terminal(symbol, now) else cutoff
                     records = [(*key, _seconds(date), *map(float, row))
                                for date, row in zip(fresh.index, fresh[COLUMNS].itertuples(index=False, name=None))]
@@ -179,7 +199,7 @@ class MarketCache:
                         VALUES (?,?,?,?,?,?,?,?,?,?)''', (*key, lower, upper, first, last, count,
                                                           json.dumps(info, ensure_ascii=False), time.time()))
                     connection.commit()
-                    intervals, metadata = self._state(connection, key)
+                    intervals, metadata, _ = self._state(connection, key)
                     covered = self._covered_interval(intervals, required_start, end)
                     if covered is None:
                         raise ValueError('本地及第三方合约行情仍未完整覆盖所选区间，请缩短时间范围或更换周期；不会使用其他合约补齐')

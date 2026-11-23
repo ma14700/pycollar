@@ -42,6 +42,40 @@ class MarketCacheTests(unittest.TestCase):
         options.update(kwargs)
         return self.cache.candles('tqsdk', 'JM2605', 'daily', load, **options)
 
+    def test_gm_specific_contract_cache_reuses_download(self):
+        from core import gm_provider
+        data = frame(pd.bdate_range('2025-06-01','2026-05-15'))
+        with patch.object(gm_provider, 'fetch_gm_data', return_value=data) as loader:
+            for expected in ('miss', 'hit'):
+                result = data_loader.fetch_data('JM2605', 'daily', data_provider='gm', cache_contract=True,
+                    start_date='2025-06-01', required_start_date='2025-12-01', end_date='2026-04-23')
+                self.assertEqual(result.attrs['data_info']['cache_status'], expected)
+                self.assertEqual(result.attrs['data_info']['provider'], 'gm')
+            self.assertEqual(loader.call_count, 1)
+            self.assertIsNone(loader.call_args.args[3])
+
+    def test_gm_short_cache_refreshes_for_longer_warmup_and_weekly_reuses_daily(self):
+        from core import gm_provider
+        short = frame(pd.bdate_range('2025-11-03', '2026-05-15'), complete=False)
+        long = frame(pd.bdate_range('2025-08-04', '2026-05-15'), complete=False)
+        short.attrs['data_info']['queried_start'] = '2025-11-03'
+        # Simulate a permissions cutoff later than the requested warmup start.
+        long.attrs['data_info']['queried_start'] = '2025-08-04'
+        options = dict(data_provider='gm', cache_contract=True,
+                       required_start_date='2025-12-01', end_date='2026-04-23')
+        with patch.object(gm_provider, 'fetch_gm_data', side_effect=[short, long]) as loader:
+            first = data_loader.fetch_data('JM2605', 'daily', start_date='2025-11-03', **options)
+            refreshed = data_loader.fetch_data('JM2605', 'daily', start_date='2025-07-01', **options)
+            weekly = data_loader.fetch_data('JM2605', 'weekly', start_date='2025-07-01', **options)
+        self.assertEqual(first.index.min(), pd.Timestamp('2025-11-03'))
+        self.assertEqual(refreshed.index.min(), pd.Timestamp('2025-08-04'))
+        self.assertEqual(refreshed.attrs['data_info']['cache_status'], 'partial')
+        self.assertEqual(weekly.attrs['data_info']['cache_status'], 'hit')
+        self.assertEqual(weekly.index.min(), pd.Timestamp('2025-08-08'))
+        self.assertEqual(weekly.index.max(), pd.Timestamp('2026-04-17'))
+        self.assertEqual(loader.call_count, 2)
+        self.assertTrue(all(call.args[1] == 'daily' for call in loader.call_args_list))
+
     def test_persistent_hit_reuses_full_download_and_warmup_without_network(self):
         load = Mock(return_value=frame(pd.bdate_range('2025-06-01', '2026-05-15')))
         first = self.candles(load)

@@ -1,0 +1,104 @@
+import tempfile
+import unittest
+from pathlib import Path
+from uuid import uuid4
+from fastapi import HTTPException
+from pydantic import ValidationError
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from server import main
+
+
+class SimulationHistoryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        engine=create_engine(f'sqlite:///{Path(self.tmp.name) / "records.db"}',connect_args={'check_same_thread':False})
+        main.SimulationRecord.__table__.create(engine)
+        self.addCleanup(engine.dispose)
+        sessions=sessionmaker(bind=engine)
+        def db():
+            session=sessions()
+            try: yield session
+            finally: session.close()
+        main.app.dependency_overrides[main.get_db]=db
+        self.addCleanup(main.app.dependency_overrides.clear)
+        self.db=sessions()
+        self.addCleanup(self.db.close)
+        self.id=str(uuid4())
+        self.data={'revision':1,'symbol':'JM2701','data_provider':'gm','synthesize_60':True,
+                   'start_date':'2026-08-01 09:00:00','current_time':'2026-08-03 10:00:00',
+                   'current_price':110,'initial_cash':10000,'balance':9990,'multiplier':10,'margin_rate':0.1,'fee':5,
+                   'position':{'direction':1,'price':100,'size':2,'date':'2026-08-03 09:00:00','entryFee':10},
+                   'orders':[{'date':'2026-08-03 09:00:00','action':'开多','price':100,'size':2,'fee':10,'pnl':None}]}
+
+    def test_saved_positions_and_completed_trade_statistics(self):
+        put=main.put_simulation_record(self.id,main.SimulationSnapshot(**self.data),self.db)
+        self.assertEqual(put['status'],'saved')
+        row=main.list_simulation_records(self.db)['items'][0]
+        self.assertEqual((row['closed_trades'],row['win_rate'],row['unrealized'],row['equity']), (0,None,200,10190))
+        self.assertTrue(row['has_position'])
+        closed={**self.data,'revision':2,'balance':10180,'position':None,'orders':[
+            {'date':'2026-08-03 10:00:00','action':'平多','price':110,'size':2,'fee':10,'pnl':180},*self.data['orders']]}
+        self.assertEqual(main.put_simulation_record(self.id,main.SimulationSnapshot(**closed),self.db)['status'],'saved')
+        # Delayed network requests must not revert a newer snapshot.
+        main.put_simulation_record(self.id,main.SimulationSnapshot(**self.data),self.db)
+        self.db.expire_all()
+        detail=main.get_simulation_record(self.id.upper(),self.db)
+        self.assertEqual((detail['closed_trades'],detail['wins'],detail['win_rate'],detail['net_profit']),(1,1,100,180))
+        self.assertFalse(detail['has_position'])
+        self.assertEqual(len(detail['snapshot']['orders']),2)
+        self.assertEqual(main.delete_simulation_record(self.id.replace('-',''),self.db)['status'],'deleted')
+        with self.assertRaises(HTTPException) as error: main.get_simulation_record(self.id,self.db)
+        self.assertEqual(error.exception.status_code,404)
+        self.assertEqual(main.list_simulation_records(self.db)['items'],[])
+
+    def test_win_rate_counts_flat_and_profit_loss_ratio_uses_trade_averages(self):
+        closing = lambda date, pnl, action='平多': {'date':date,'action':action,'price':100,'size':1,'fee':0,'pnl':pnl}
+        snapshot = {**self.data, 'position':None, 'balance':10020, 'orders':[
+            closing('2026-08-03 12:00:00',40), closing('2026-08-03 11:00:00',-20,'减多'),
+            closing('2026-08-03 10:00:00',0,'减多'), closing('2026-08-03 09:30:00',None,'加多'),
+            *self.data['orders']]}
+        main.put_simulation_record(self.id,main.SimulationSnapshot(**snapshot),self.db)
+        row=main.get_simulation_record(self.id,self.db)
+        self.assertEqual((row['closed_trades'],row['wins'],row['losses'],row['flat']),(3,1,1,1))
+        self.assertEqual([order['action'] for order in row['snapshot']['orders']], ['平多','减多','减多','加多','开多'])
+        self.assertAlmostEqual(row['win_rate'],100/3)
+        self.assertEqual(row['profit_loss_ratio'],2)
+
+    def test_weighted_source_is_preserved_for_history(self):
+        snapshot = {**self.data, 'symbol':'JM0', 'data_source':'weighted'}
+        main.put_simulation_record(self.id,main.SimulationSnapshot(**snapshot),self.db)
+        row=main.get_simulation_record(self.id,self.db)
+        self.assertEqual(row['data_source'],'weighted')
+        self.assertEqual(row['snapshot']['data_source'],'weighted')
+
+    def test_snapshot_without_trades_can_be_saved(self):
+        snapshot = {**self.data, 'position':None, 'balance':self.data['initial_cash'], 'orders':[]}
+        main.put_simulation_record(self.id,main.SimulationSnapshot(**snapshot),self.db)
+        row, = main.list_simulation_records(self.db)['items']
+        self.assertEqual((row['id'],row['order_count'],row['closed_trades'],row['win_rate'],row['net_profit']),
+                         (self.id,0,0,None,0))
+        self.assertEqual(main.get_simulation_record(self.id,self.db)['snapshot']['orders'], [])
+
+    def test_stop_settings_and_actual_fills_are_preserved(self):
+        pending = {**self.data, 'position':{**self.data['position'], 'stopPrice':95, 'stopLots':5}}
+        main.put_simulation_record(self.id,main.SimulationSnapshot(**pending),self.db)
+        position = main.get_simulation_record(self.id,self.db)['snapshot']['position']
+        self.assertEqual((position['stopPrice'],position['stopLots']),(95,5))
+        filled = {**pending, 'revision':2, 'balance':9820, 'position':None, 'orders':[
+            {'date':'2026-08-03 10:00:00','action':'平多','price':92,'size':2,'fee':10,'pnl':-180,'stopPrice':95},
+            *pending['orders'],
+        ]}
+        main.put_simulation_record(self.id,main.SimulationSnapshot(**filled),self.db)
+        self.db.expire_all()
+        detail = main.get_simulation_record(self.id,self.db)
+        order = detail['snapshot']['orders'][0]
+        self.assertEqual((order['stopPrice'],order['size']),(95,2))
+        self.assertEqual((detail['closed_trades'],detail['losses'],detail['net_profit']),(1,1,-180))
+
+    def test_invalid_payloads_are_not_saved(self):
+        with self.assertRaises(HTTPException) as error: main.put_simulation_record('not-a-uuid',main.SimulationSnapshot(**self.data),self.db)
+        self.assertEqual(error.exception.status_code,400)
+        with self.assertRaises(ValidationError): main.SimulationSnapshot(**{**self.data,'orders':self.data['orders']*10001})
+        with self.assertRaises(ValidationError): main.SimulationSnapshot(**{**self.data,'initial_cash':0})
