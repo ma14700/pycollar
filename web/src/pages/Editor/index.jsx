@@ -3,6 +3,8 @@ import { Alert, Button, Card, Select, Space, message } from 'antd';
 import { CodeOutlined, ReloadOutlined } from '@ant-design/icons';
 import Editor from '@monaco-editor/react';
 import axios from '../../utils/api.js';
+import { useTheme } from '../../context/ThemeContext';
+import { AnalysisHero } from '../../components/AnalyticsUi';
 
 const DEFAULT_MODULES = [
   { key: 'strategy.py', label: '主策略模块 (strategy.py)' },
@@ -14,6 +16,7 @@ const DEFAULT_MODULES = [
 ];
 
 const EditorPage = () => {
+  const { isDark } = useTheme();
   const [selectedModule, setSelectedModule] = useState('strategy.py');
   const [modules, setModules] = useState(DEFAULT_MODULES);
   const [strategyCode, setStrategyCode] = useState('');
@@ -51,17 +54,14 @@ const EditorPage = () => {
   }, [selectedModule]);
 
   return (
-    <div style={{ height: '100%', padding: '24px', display: 'flex', flexDirection: 'column', gap: '12px', boxSizing: 'border-box' }}>
-      <Alert
-        type="info"
-        showIcon
-        message="当前页面为只读策略源码预览"
-        description="为保证并发回测与扫描期间策略类稳定，平台已禁用网页端热更新。可通过右上角切换查看各策略模块源码；如需修改，请编辑本地对应文件并重启后端服务。"
-      />
-      <Card
-        title={<span><CodeOutlined /> 策略源码 (server/core/{selectedModule})</span>}
+    <div className="analysis-page" style={{ height: '100%', display: 'flex', flexDirection: 'column', gap: '16px', boxSizing: 'border-box' }}>
+      <AnalysisHero
+        icon={<CodeOutlined />}
+        eyebrow="SOURCE INSPECTOR"
+        title="策略源码预览"
+        description="只读查看各策略模块实现；为保证并发回测稳定，修改本地代码后请重启后端服务。"
         extra={
-          <Space>
+          <Space wrap>
             <Select
               aria-label="选择策略模块"
               value={selectedModule}
@@ -74,15 +74,23 @@ const EditorPage = () => {
             </Button>
           </Space>
         }
+      />
+      <Alert
+        type="info"
+        showIcon
+        message={`当前查看：server/core/${selectedModule}（只读模式）`}
+      />
+      <Card
         variant="borderless"
-        style={{ flex: 1, minHeight: 0 }}
-        styles={{ body: { height: 'calc(100% - 57px)', padding: 0 } }}
+        className="analysis-card"
+        style={{ flex: 1, minHeight: 360, overflow: 'hidden' }}
+        styles={{ body: { height: '100%', padding: 0 } }}
       >
         <Editor
           height="100%"
           defaultLanguage="python"
           value={strategyCode}
-          theme="vs-dark"
+          theme={isDark ? 'vs-dark' : 'vs'}
           options={{
             readOnly: true,
             domReadOnly: true,

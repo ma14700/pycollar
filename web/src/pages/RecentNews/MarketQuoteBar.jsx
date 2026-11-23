@@ -11,7 +11,7 @@ const formatTime = value => value ? new Intl.DateTimeFormat('zh-CN', {
 const formatNumber = (value, precision) => typeof value === 'number' && Number.isFinite(value)
     ? new Intl.NumberFormat('zh-CN', { minimumFractionDigits: precision ?? 0, maximumFractionDigits: precision ?? 6 }).format(value) : '—';
 const signed = (value, precision) => `${value > 0 ? '+' : ''}${formatNumber(value, precision)}`;
-const color = value => value > 0 ? '#cf1322' : value < 0 ? '#389e0d' : '#595959';
+const color = value => value > 0 ? 'var(--up)' : value < 0 ? 'var(--down)' : 'var(--text-secondary)';
 
 const MarketQuoteBar = () => {
     const [data, setData] = useState(null);
@@ -65,10 +65,11 @@ const MarketQuoteBar = () => {
                     <Card size="small" className="market-quote-card" title={<Space><span>{instrument.name}</span><Typography.Text type="secondary">{instrument.code}</Typography.Text></Space>}
                         extra={<Tag color={quote?.status === 'stale' || quote?.delayed ? 'orange' : quote?.status === 'error' ? 'red' : undefined}>{status}</Tag>}>
                         <div className="market-quote-price">
-                            <Statistic title={quote?.status === 'stale' ? '上次获取的价格' : '最新报价'} value={quote?.close ?? '—'} precision={precision} valueStyle={{ color: color(quote?.ups_price), fontSize: 32 }} suffix={quote?.close != null ? <span style={{ fontSize: 14 }}>{quote.unit || instrument.unit}</span> : null} />
+                            <Statistic title={quote?.status === 'stale' ? '上次获取的价格' : '最新报价'} value={quote?.close ?? '—'} precision={precision} valueStyle={{ color: color(quote?.ups_price), fontSize: 30, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }} suffix={quote?.close != null ? <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{quote.unit || instrument.unit}</span> : null} />
                             <div className="market-quote-change" style={{ color: color(quote?.ups_price) }}>
-                                <div>涨跌 {signed(quote?.ups_price, precision)}</div>
-                                <div>涨跌幅 {signed(quote?.ups_percent)}{quote?.ups_percent != null ? '%' : ''}</div>
+                                <Tag color={quote?.ups_price > 0 ? 'red' : quote?.ups_price < 0 ? 'green' : 'default'} style={{ margin: 0, fontWeight: 600 }}>
+                                    {signed(quote?.ups_price, precision)} ({signed(quote?.ups_percent)}{quote?.ups_percent != null ? '%' : ''})
+                                </Tag>
                             </div>
                         </div>
                         <Row gutter={[12, 12]} style={{ marginTop: 16 }}>

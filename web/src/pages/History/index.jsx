@@ -13,7 +13,7 @@ import { AnalysisHero, AnalysisStat, AnalysisChart } from '../../components/Anal
 import { normalizeHistoryRecord, filterHistoryRecords, summarizeHistory, formatNumber, formatPercent, valueColor, finiteNumber, normalizedEquity } from '../../utils/backtestAnalytics';
 
 const savedTime = value => value === null ? '—' : new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
-const tooltip = { trigger: 'item', renderMode: 'richText', backgroundColor: '#fff', borderColor: '#e5eaf2', textStyle: { color: '#475569', fontSize: 12 } };
+const tooltip = { trigger: 'item', renderMode: 'richText' };
 const parameterLabels = { entry_delay_bars: '开仓 K 线', exit_delay_bars: '平仓 K 线', fast_period: '快线周期', slow_period: '入场慢线周期', exit_period: '离场均线周期', fixed_size: '固定手数', size_mode: '开仓模式', margin_rate: '保证金率', contract_multiplier: '合约乘数', atr_period: 'ATR 周期', atr_multiplier: 'ATR 倍数', risk_per_trade: '单笔风险比例', equity_percent: '资金比例', start_date: '开始日期', end_date: '结束日期', optimal_entry: '开仓最优模式' };
 
 export default function HistoryPage() {
@@ -91,29 +91,29 @@ export default function HistoryPage() {
     const rankOption = {
         tooltip: { ...tooltip, formatter: params => `${params.data.recordLabel}\n收益率  ${formatPercent(params.value)}\n点击查看回测详情` },
         grid: { left: 110, right: 64, top: 8, bottom: 28 },
-        xAxis: { type: 'value', axisLabel: { color: '#8b96a8', formatter: '{value}%' }, splitLine: { lineStyle: { color: '#edf1f7', type: 'dashed' } } },
-        yAxis: { type: 'category', data: ranked.map(record => `#${record.id} ${record.symbolLabel}`), axisLabel: { color: '#64748b', fontSize: 11, width: 100, overflow: 'truncate' }, axisLine: { show: false }, axisTick: { show: false } },
+        xAxis: { type: 'value', axisLabel: { formatter: '{value}%' }, splitLine: { lineStyle: { type: 'dashed' } } },
+        yAxis: { type: 'category', data: ranked.map(record => `#${record.id} ${record.symbolLabel}`), axisLabel: { fontSize: 11, width: 100, overflow: 'truncate' }, axisLine: { show: false }, axisTick: { show: false } },
         series: [{ type: 'bar', barMaxWidth: 13, data: ranked.map(record => ({ value: Number(record.returnPct.toFixed(2)), recordId: record.id,
-            recordLabel: `#${record.id} ${record.symbolLabel} · ${record.strategyLabel}`, itemStyle: { color: record.returnPct > 0 ? '#e5767f' : record.returnPct < 0 ? '#53b79a' : '#94a3b8', borderRadius: 3 } })),
-            label: { show: true, position: 'right', color: '#64748b', fontSize: 11, formatter: '{c}%' } }],
+            recordLabel: `#${record.id} ${record.symbolLabel} · ${record.strategyLabel}`, itemStyle: { color: record.returnPct > 0 ? '#e5767f' : record.returnPct < 0 ? '#2dd49f' : '#94a3b8', borderRadius: 4 } })),
+            label: { show: true, position: 'right', fontSize: 11, formatter: '{c}%' } }],
     };
     const riskOption = {
         tooltip: { ...tooltip, formatter: params => `${params.data.recordLabel}\n收益率  ${formatPercent(params.value[1])}\n最大回撤  ${formatPercent(params.value[0])}\n点击查看回测详情` },
         grid: { left: 55, right: 30, top: 28, bottom: 45 },
-        xAxis: { type: 'value', name: '回撤 %', min: 0, nameTextStyle: { color: '#8b96a8', padding: [0, 0, 0, -20] }, axisLabel: { color: '#8b96a8' }, splitLine: { lineStyle: { color: '#edf1f7', type: 'dashed' } } },
-        yAxis: { type: 'value', name: '收益 %', nameTextStyle: { color: '#8b96a8' }, axisLabel: { color: '#8b96a8' }, splitLine: { lineStyle: { color: '#edf1f7', type: 'dashed' } } },
+        xAxis: { type: 'value', name: '回撤 %', min: 0, nameTextStyle: { padding: [0, 0, 0, -20] }, splitLine: { lineStyle: { type: 'dashed' } } },
+        yAxis: { type: 'value', name: '收益 %', splitLine: { lineStyle: { type: 'dashed' } } },
         series: [{ type: 'scatter', symbolSize: 14, data: risks.map(record => ({ value: [record.drawdownPct, record.returnPct], recordId: record.id,
-            recordLabel: `#${record.id} ${record.symbolLabel} · ${record.strategyLabel}`, itemStyle: { color: valueColor(record.returnPct), opacity: .75, borderColor: '#fff', borderWidth: 2 } })) }],
+            recordLabel: `#${record.id} ${record.symbolLabel} · ${record.strategyLabel}`, itemStyle: { color: valueColor(record.returnPct), opacity: .82 } })) }],
     };
     const chartEvents = { click: params => { if (params.data?.recordId) openDetail(params.data.recordId); } };
     const comparisonSeries = comparisons.map((record, index) => ({ name: `#${record.id} ${record.symbolLabel}`, type: 'line', showSymbol: false,
-        data: normalizedEquity(record.detail), lineStyle: { width: 2 }, itemStyle: { color: ['#4f7ff1', '#a075cf', '#d99b39', '#21a390'][index] } }));
+        data: normalizedEquity(record.detail), lineStyle: { width: 2 }, itemStyle: { color: ['#5b8cff', '#a075cf', '#d99b39', '#21a390'][index] } }));
     const compareOption = {
         tooltip: { trigger: 'axis', renderMode: 'richText', valueFormatter: value => formatPercent(Array.isArray(value) ? value[1] : value) },
-        legend: { top: 4, icon: 'circle', textStyle: { color: '#64748b' } },
+        legend: { top: 4, icon: 'circle' },
         grid: { left: 60, right: 25, top: 55, bottom: 55 },
-        xAxis: { type: 'time', axisLabel: { color: '#8b96a8' }, splitLine: { show: false } },
-        yAxis: { type: 'value', axisLabel: { formatter: '{value}%', color: '#8b96a8' }, splitLine: { lineStyle: { color: '#edf1f7', type: 'dashed' } } },
+        xAxis: { type: 'time', splitLine: { show: false } },
+        yAxis: { type: 'value', axisLabel: { formatter: '{value}%' }, splitLine: { lineStyle: { type: 'dashed' } } },
         dataZoom: [{ type: 'inside' }, { type: 'slider', height: 15, bottom: 4 }], series: comparisonSeries,
     };
     const columns = [

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Alert, Card, Form, InputNumber, Select, Button, Row, Col, message, Table, Modal, Tag, Switch, Space } from 'antd';
-import { PlayCircleOutlined, LineChartOutlined } from '@ant-design/icons';
+import { PlayCircleOutlined, LineChartOutlined, ScanOutlined } from '@ant-design/icons';
 import axios from '../../utils/api.js';
 import ChartPanel from '../../components/ChartPanel';
 import DataProviderSelect from '../../components/DataProviderSelect';
@@ -8,7 +8,7 @@ import DataSourceInfo from '../../components/DataSourceInfo';
 import PointExitInputs from '../../components/PointExitInputs';
 import { defaultAnalysisSymbols } from '../../utils/tradingDefaults';
 import { getMA144ExitStrategy, ma144ExitStrategyOptions } from '../../utils/ma144ExitStrategies';
-import { tomorrowStrategyOptions, getTomorrowDetailRequest } from '../../utils/tomorrowStrategy';
+import { tomorrowStrategyOptions, getTomorrowDetailRequest, buildScanDetailChart } from '../../utils/tomorrowStrategy';
 
 const { Option } = Select;
 const price = value => Number.isFinite(value) ? value.toFixed(2) : '—';
@@ -43,6 +43,7 @@ const SymbolScan = () => {
     const [detailVisible, setDetailVisible] = useState(false);
     const [detailLoading, setDetailLoading] = useState(false);
     const [detailResult, setDetailResult] = useState(null);
+    const [detailRecord, setDetailRecord] = useState(null);
     const [currentDetailSymbol, setCurrentDetailSymbol] = useState(null);
     const [detailError, setDetailError] = useState(null);
     const detailRequestId = useRef(0);
@@ -110,11 +111,14 @@ const SymbolScan = () => {
         setDetailVisible(true);
         setDetailLoading(true);
         setCurrentDetailSymbol(record.symbol);
+        setDetailRecord(record);
         setDetailResult(null);
         setDetailError(null);
         try {
             const { data } = await axios.post('/api/strategy/detail', getTomorrowDetailRequest(record));
-            if (requestId === detailRequestId.current) setDetailResult(data);
+            if (requestId === detailRequestId.current) {
+                setDetailResult(buildScanDetailChart(data, record, scanConfig?.scan_window));
+            }
         } catch (err) {
             if (requestId === detailRequestId.current) setDetailError(err.response?.data?.detail || err.message);
         } finally {
@@ -125,6 +129,8 @@ const SymbolScan = () => {
     const signalCount = results.filter(row => row.raw_signals?.length).length;
     const failedCount = results.filter(row => row.status === 'error').length;
     const insufficientCount = results.filter(row => row.status === 'insufficient_history').length;
+    const okSignalCount = results.filter(row => row.status === 'ok' && row.raw_signals?.length).length;
+    const okQuietCount = results.filter(row => row.status === 'ok' && !row.raw_signals?.length).length;
     const latestTime = row => row.raw_signals?.[0]?.signal_time || '';
     const visibleRows = results
         .filter(row => !signalsOnly || row.raw_signals?.length)
@@ -151,10 +157,10 @@ const SymbolScan = () => {
     ];
 
     return (
-        <div style={{ padding: 20 }}>
-            <Row gutter={[16, 16]} align="top">
+        <div style={{ padding: '20px 24px' }}>
+            <Row gutter={[20, 20]} align="top">
                 <Col xs={24} xl={6} style={{ minWidth: 0 }}>
-                    <Card title="扫描配置" bordered={false}>
+                    <Card className="analysis-card" title={<span><ScanOutlined style={{ color: 'var(--brand)', marginRight: 6 }} />扫描配置</span>} variant="borderless">
                         <Form form={form} layout="vertical" onFinish={onFinish} disabled={loading} initialValues={{
                             market_type: 'futures', period: 'daily', strategy_name: 'TrendFollowingStrategy',
                             data_provider: 'tqsdk', data_source: 'main', scan_window: 5,
@@ -291,8 +297,8 @@ const SymbolScan = () => {
                                 ))}
                             </Row>
 
-                            <Form.Item>
-                                <Button type="primary" htmlType="submit" loading={loading} block icon={<PlayCircleOutlined />}>
+                            <Form.Item style={{ marginBottom: 0 }}>
+                                <Button type="primary" htmlType="submit" loading={loading} block size="large" icon={<PlayCircleOutlined />}>
                                     开始扫描
                                 </Button>
                             </Form.Item>
@@ -301,21 +307,46 @@ const SymbolScan = () => {
                 </Col>
 
                 <Col xs={24} xl={18} style={{ minWidth: 0 }}>
-                    <Card title="扫描结果" bordered={false}>
-                        {scanConfig && <Space direction="vertical" size={8} style={{ display: 'flex', marginBottom: 16 }}>
-                            <div>
-                                {tomorrowStrategyOptions.find(option => option.value === scanConfig.strategy_name)?.label}
-                                {' · '}{periods[scanConfig.period]}{' · '}{providers[scanConfig.data_provider]}
-                                {scanConfig.market_type === 'futures' && (scanConfig.data_source === 'weighted' ? ' / 加权指数' : ' / 主力连续')}
-                                {scanConfig.synthesize_60 && ' · 交易时段合成'}{' · '}最近 {scanConfig.scan_window} 根
+                    <Card className="analysis-card" title="多品种信号扫描结果" variant="borderless"
+                        extra={scanConfig && <Space size={8}><Switch checked={signalsOnly} onChange={setSignalsOnly} size="small" aria-label="只看有信号" /><span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>只看有信号</span></Space>}>
+                        {scanConfig && (
+                            <div style={{ marginBottom: 16 }}>
+                                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 12 }}>
+                                    {tomorrowStrategyOptions.find(option => option.value === scanConfig.strategy_name)?.label}
+                                    {' · '}{periods[scanConfig.period]}{' · '}{providers[scanConfig.data_provider]}
+                                    {scanConfig.market_type === 'futures' && (scanConfig.data_source === 'weighted' ? ' / 加权指数' : ' / 主力连续')}
+                                    {scanConfig.synthesize_60 && ' · 交易时段合成'}{' · '}最近 {scanConfig.scan_window} 根
+                                </div>
+                                <div className="visual-summary-strip">
+                                    <div className={`visual-summary-pill clickable ${!signalsOnly ? 'active' : ''}`} onClick={() => setSignalsOnly(false)}>
+                                        <span>扫描总品种</span>
+                                        <strong>{results.length}</strong>
+                                    </div>
+                                    <div className={`visual-summary-pill clickable ${signalsOnly ? 'active' : ''}`} onClick={() => setSignalsOnly(true)}>
+                                        <span>触发信号品种</span>
+                                        <strong style={{ color: 'var(--brand)' }}>{signalCount}</strong>
+                                    </div>
+                                    <div className="visual-summary-pill">
+                                        <span>历史不足</span>
+                                        <strong style={{ color: 'var(--warn)' }}>{insufficientCount}</strong>
+                                    </div>
+                                    <div className="visual-summary-pill">
+                                        <span>扫描失败</span>
+                                        <strong style={{ color: failedCount ? 'var(--up)' : 'var(--text-muted)' }}>{failedCount}</strong>
+                                    </div>
+                                </div>
+                                {results.length > 0 && (
+                                    <div className="visual-ratio-bar" aria-label="扫描结果分布条">
+                                        <span title={`正常有信号 ${okSignalCount} 个`} style={{ width: `${(okSignalCount / results.length) * 100}%`, background: 'var(--brand)' }} />
+                                        <span title={`正常无信号 ${okQuietCount} 个`} style={{ width: `${(okQuietCount / results.length) * 100}%`, background: 'var(--border-default)' }} />
+                                        <span title={`历史不足 ${insufficientCount} 个`} style={{ width: `${(insufficientCount / results.length) * 100}%`, background: 'var(--warn)' }} />
+                                        <span title={`失败 ${failedCount} 个`} style={{ width: `${(failedCount / results.length) * 100}%`, background: 'var(--up)' }} />
+                                    </div>
+                                )}
                             </div>
-                            <Space wrap>
-                                <Tag>扫描 {results.length} 个</Tag><Tag color="blue">有信号 {signalCount} 个</Tag>
-                                <Tag color="gold">历史不足 {insufficientCount} 个</Tag><Tag color="red">失败 {failedCount} 个</Tag>
-                                <Switch checked={signalsOnly} onChange={setSignalsOnly} size="small" aria-label="只看有信号" />只看有信号
-                            </Space>
-                        </Space>}
+                        )}
                         <Table
+                            className="analysis-table"
                             columns={columns}
                             dataSource={visibleRows}
                             rowKey="symbol"
@@ -346,8 +377,31 @@ const SymbolScan = () => {
                     <div style={{ textAlign: 'center', padding: '50px' }}>加载中...</div>
                 ) : detailError ? <Alert type="error" showIcon message="加载详情失败" description={detailError} />
                     : detailResult && <>
-                        <DataSourceInfo info={detailResult.data_info} />
-                        <ChartPanel results={detailResult} chartType="kline" height={600} />
+                        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+                            <DataSourceInfo info={detailResult.data_info} />
+                            <Alert
+                                type="info"
+                                showIcon
+                                message={`扫描窗口：最近 ${scanConfig?.scan_window ?? '—'} 根 K 线 · 命中 ${detailRecord?.raw_signals?.length || 0} 条信号 · 当前持仓 ${detailResult.position_state?.direction || '空仓'}${detailResult.position_state?.size ? ` ${Math.abs(detailResult.position_state.size)} 手` : ''}`}
+                                description="K 线图默认聚焦扫描窗口及均线预热背景，仅标注窗口内信号与待成交提示；底层仍完整计算历史均线与持仓延续状态。可在图表右上角切换「全部区间」查看完整走势。"
+                            />
+                            <ChartPanel
+                                results={detailResult}
+                                chartType="kline"
+                                height={600}
+                                visibleBars={Math.max(120, (scanConfig?.scan_window || 20) + 60)}
+                            />
+                            {detailRecord?.raw_signals?.length > 0 && (
+                                <Table
+                                    size="small"
+                                    className="analysis-table"
+                                    columns={signalColumns}
+                                    rowKey="ref"
+                                    dataSource={detailRecord.raw_signals}
+                                    pagination={false}
+                                />
+                            )}
+                        </Space>
                     </>}
             </Modal>
         </div>

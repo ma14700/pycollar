@@ -425,7 +425,7 @@ export default function StrategyConfigFields({
         <div style={{ display: 'flex', alignItems: 'center' }}>
           <Switch />
           <Tooltip title="开启后，所有开仓、平仓、反手操作均以当前策略所选K线的中间点位 [(High+Low)/2] 作为执行价格（开启CheatOnOpen模式以确保成交）。">
-            <span style={{ marginLeft: 8, fontSize: '12px', color: '#888', cursor: 'pointer' }}>
+            <span style={{ marginLeft: 8, fontSize: '12px', color: 'var(--text-muted)', cursor: 'pointer' }}>
               <SafetyCertificateOutlined style={{ marginRight: 4 }} />
               说明
             </span>

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Card, Form, InputNumber, Select, Button, Row, Col, message, Table, Modal, Tag, Switch, Tooltip, Alert, Collapse } from 'antd';
-import { PlayCircleOutlined, LineChartOutlined } from '@ant-design/icons';
+import { BulbOutlined, PlayCircleOutlined, LineChartOutlined } from '@ant-design/icons';
 import axios from '../../utils/api.js';
 import ChartPanel from '../../components/ChartPanel';
 import DataProviderSelect from '../../components/DataProviderSelect';
@@ -24,6 +24,7 @@ const TomorrowStrategy = () => {
     const [detailLoading, setDetailLoading] = useState(false);
     const [detailResult, setDetailResult] = useState(null);
     const [currentDetailSymbol, setCurrentDetailSymbol] = useState(null);
+    const [directionFilter, setDirectionFilter] = useState('all');
     const detailRequestId = useRef(0);
     const selectedMarket = Form.useWatch('market_type', form) || 'futures';
     const contractMonths = Form.useWatch('contract_month', form) || [];
@@ -177,9 +178,8 @@ const TomorrowStrategy = () => {
                 if (isNaN(val)) return <span style={{color: '#ccc'}}>-</span>;
 
                 // 盈利显示红色，亏损显示绿色
-                const color = val > 0 ? '#ff4d4f' : (val < 0 ? '#52c41a' : '#ccc');
-                // 保留两位小数
-                return <span style={{ color, fontWeight: 'bold' }}>{val.toFixed(2)}</span>;
+                const color = val > 0 ? 'var(--up)' : (val < 0 ? 'var(--down)' : 'var(--text-faint)');
+                return <span className="tabular-nums" style={{ color, fontWeight: 'bold' }}>{val > 0 ? `+${val.toFixed(2)}` : val.toFixed(2)}</span>;
             }
         },
         {
@@ -193,11 +193,23 @@ const TomorrowStrategy = () => {
         },
     ];
 
+    const longCount = results.filter(row => !row.error && row.direction === '多').length;
+    const shortCount = results.filter(row => !row.error && row.direction === '空').length;
+    const flatCount = results.filter(row => !row.error && row.direction !== '多' && row.direction !== '空').length;
+    const errorCount = results.filter(row => row.error).length;
+    const totalCount = results.length;
+    const filteredResults = results.filter(row => {
+        if (directionFilter === 'long') return !row.error && row.direction === '多';
+        if (directionFilter === 'short') return !row.error && row.direction === '空';
+        if (directionFilter === 'flat') return Boolean(row.error) || (row.direction !== '多' && row.direction !== '空');
+        return true;
+    });
+
     return (
-        <div style={{ padding: 24, height: '100vh', display: 'flex', flexDirection: 'column' }}>
-            <Row gutter={24} style={{ flex: 1, overflow: 'hidden' }}>
+        <div style={{ padding: '20px 24px', height: '100%', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
+            <Row gutter={20} style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
                 <Col span={6} style={{ height: '100%', overflowY: 'auto' }}>
-                    <Card title="策略配置" bordered={false}>
+                    <Card className="analysis-card" title={<span><BulbOutlined style={{ color: 'var(--brand)', marginRight: 6 }} />策略配置</span>} variant="borderless">
                         <Form form={form} layout="vertical" onFinish={onFinish}>
                             <Form.Item name="market_type" label="市场类型">
                                 <Select onChange={handleMarketChange}>
@@ -269,10 +281,10 @@ const TomorrowStrategy = () => {
                             </>}
                             <Form.Item name="fixed_size" label="固定手数" initialValue={20} rules={[{ required: true }]}><InputNumber min={1} precision={0} style={{ width: '100%' }} /></Form.Item>
                             <Form.Item name="margin_rate" label="保证金率" initialValue={0.12} rules={[{ required: true }]}><InputNumber min={0.01} max={1} step={0.01} style={{ width: '100%' }} /></Form.Item>
-                            <p style={{ color: '#888' }}>按已完成K线计算信号，市价单在下一根K线开盘成交。详情沿用生成结果时的策略配置。</p>
+                            <p style={{ color: 'var(--text-muted)', fontSize: 12 }}>按已完成K线计算信号，市价单在下一根K线开盘成交。详情沿用生成结果时的策略配置。</p>
 
-                            <Form.Item>
-                                <Button type="primary" htmlType="submit" loading={loading} block icon={<PlayCircleOutlined />}>
+                            <Form.Item style={{ marginBottom: 0 }}>
+                                <Button type="primary" htmlType="submit" loading={loading} block size="large" icon={<PlayCircleOutlined />}>
                                     开始分析
                                 </Button>
                             </Form.Item>
@@ -280,9 +292,38 @@ const TomorrowStrategy = () => {
                     </Card>
                 </Col>
                 <Col span={18} style={{ height: '100%', overflowY: 'auto' }}>
-                    <Card title="品种信号列表" bordered={false}>
+                    <Card className="analysis-card" title="品种持仓与信号看板" variant="borderless">
+                        {totalCount > 0 && (
+                            <>
+                                <div className="visual-summary-strip">
+                                    <div className={`visual-summary-pill clickable ${directionFilter === 'all' ? 'active' : ''}`} onClick={() => setDirectionFilter('all')}>
+                                        <span>全部扫描品种</span>
+                                        <strong>{totalCount}</strong>
+                                    </div>
+                                    <div className={`visual-summary-pill clickable ${directionFilter === 'long' ? 'active' : ''}`} onClick={() => setDirectionFilter('long')}>
+                                        <span>多头持仓</span>
+                                        <strong style={{ color: 'var(--up)' }}>{longCount}</strong>
+                                    </div>
+                                    <div className={`visual-summary-pill clickable ${directionFilter === 'short' ? 'active' : ''}`} onClick={() => setDirectionFilter('short')}>
+                                        <span>空头持仓</span>
+                                        <strong style={{ color: 'var(--down)' }}>{shortCount}</strong>
+                                    </div>
+                                    <div className={`visual-summary-pill clickable ${directionFilter === 'flat' ? 'active' : ''}`} onClick={() => setDirectionFilter('flat')}>
+                                        <span>空仓 / 异常</span>
+                                        <strong style={{ color: 'var(--text-secondary)' }}>{flatCount}{errorCount ? ` (${errorCount}失败)` : ''}</strong>
+                                    </div>
+                                </div>
+                                <div className="visual-ratio-bar" aria-label="多空持仓分布条">
+                                    <span style={{ width: `${(longCount / totalCount) * 100}%`, background: 'var(--up)' }} />
+                                    <span style={{ width: `${(shortCount / totalCount) * 100}%`, background: 'var(--down)' }} />
+                                    <span style={{ width: `${(flatCount / totalCount) * 100}%`, background: 'var(--border-default)' }} />
+                                    <span style={{ width: `${(errorCount / totalCount) * 100}%`, background: 'var(--warn)' }} />
+                                </div>
+                            </>
+                        )}
                         <Table 
-                            dataSource={results} 
+                            className="analysis-table"
+                            dataSource={filteredResults} 
                             columns={columns} 
                             rowKey="symbol" 
                             loading={loading}

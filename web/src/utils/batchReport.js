@@ -12,6 +12,8 @@ export function batchReportRows(items = []) {
             drawdown:finiteNumber(metrics.max_drawdown),winRate:finiteNumber(metrics.win_rate),trades:finiteNumber(metrics.total_trades),
             perHandProfit:finiteNumber(metrics.one_hand_net_profit),perHandReturn:finiteNumber(metrics.one_hand_profit_pct),
             basis:metrics.one_hand_return_basis,period:item.data?.data_info?.period || request.period,
+            start:item.data?.data_info?.start || request.start_date || null,
+            end:item.data?.data_info?.end || request.end_date || null,
         };
     });
 }

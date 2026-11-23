@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Checkbox, Col, DatePicker, Empty, Form, InputNumber, Modal, Row, Select, Space, Statistic, Table, Tabs, Tag, Typography } from 'antd';
-import { FundViewOutlined, SearchOutlined } from '@ant-design/icons';
-import ReactECharts from 'echarts-for-react';
+import { CheckCircleOutlined, DatabaseOutlined, FundViewOutlined, NumberOutlined, SearchOutlined, TrophyOutlined } from '@ant-design/icons';
+import ThemedChart from '../../components/ThemedChart';
+import { AnalysisHero, AnalysisStat } from '../../components/AnalyticsUi';
 import axios from '../../utils/api.js';
 import DataProviderSelect from '../../components/DataProviderSelect';
 import DataSourceInfo from '../../components/DataSourceInfo';
@@ -13,11 +14,11 @@ import { buildCandleOption, buildOverlayOption } from '../../utils/candleCompare
 import { buildFollowingDetails } from '../../utils/candleFollowingDetails';
 
 const { RangePicker } = DatePicker;
-const percent = value => value === null ? '-' : <span style={{ color: value >= 0 ? '#cf1322' : '#3f8600' }}>{value > 0 ? '+' : ''}{value.toFixed(2)}%</span>;
+const percent = value => value === null ? '-' : <span className="tabular-nums" style={{ color: value >= 0 ? 'var(--up)' : 'var(--down)', fontWeight: 600 }}>{value > 0 ? '+' : ''}{value.toFixed(2)}%</span>;
 const priceFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6 });
 const percentFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6 });
 const priceText = value => Number.isFinite(value) ? priceFormatter.format(value) : '—';
-const detailChange = (value, isPercent = false) => !Number.isFinite(value) ? '—' : <span style={{ color: value > 0 ? '#cf1322' : value < 0 ? '#3f8600' : '#8c8c8c', whiteSpace: 'nowrap' }}>{value > 0 ? '+' : ''}{(isPercent ? percentFormatter : priceFormatter).format(value)}{isPercent ? '%' : ''}</span>;
+const detailChange = (value, isPercent = false) => !Number.isFinite(value) ? '—' : <span className="tabular-nums" style={{ color: value > 0 ? 'var(--up)' : value < 0 ? 'var(--down)' : 'var(--text-muted)', whiteSpace: 'nowrap' }}>{value > 0 ? '+' : ''}{(isPercent ? percentFormatter : priceFormatter).format(value)}{isPercent ? '%' : ''}</span>;
 
 const CandleComparePage = () => {
     const [form] = Form.useForm();
@@ -134,12 +135,10 @@ const CandleComparePage = () => {
         </Space> },
     ];
 
-    return <div style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 20 }}>
-        <div>
-            <Typography.Title level={3} style={{ margin: '0 0 8px' }}><FundViewOutlined /> K线对比</Typography.Title>
-            <Typography.Text type="secondary">固定根数，寻找同品种、同周期中更早出现过的相似走势。</Typography.Text>
-        </div>
-        <Card title="对比条件">
+    return <div className="analysis-page" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <AnalysisHero icon={<FundViewOutlined />} eyebrow="PATTERN MATCHING" title="K线形态对比"
+            description="基于标准化开高低收与可选均线距离，检索同品种历史上最相似的走势片段及后续演绎。" />
+        <Card className="analysis-card" variant="borderless" title="对比条件">
             {symbolError && <Alert type="error" showIcon message={symbolError} style={{ marginBottom: 16 }} />}
             <Form form={form} layout="vertical" onFinish={runComparison} initialValues={{ market_type: 'futures', period: 'daily', data_source: 'main', window_size: 50, top_k: 5, min_similarity: 0, continuation_bars: 20, ma_periods: [] }}>
                 <Row gutter={20}>
@@ -182,26 +181,26 @@ const CandleComparePage = () => {
         {result ? <>
             <DataSourceInfo info={result.data_info} />
             {result.analysis_window && <Alert type="info" showIcon message={`合约对比窗口：${result.analysis_window.start} ～ ${result.analysis_window.end}`} />}
-            <Card title="历史相似走势排名" extra={<Typography.Text type="secondary">基准：{result.target.start} ～ {result.target.end}</Typography.Text>}>
-                <Row gutter={[16, 16]} style={{ marginBottom: 20 }}>
-                    <Col xs={12} md={6}><Statistic title="基准 K 线数" value={result.target.bars} /></Col>
-                    <Col xs={12} md={6}><Statistic title="有效历史窗口" value={result.scanned_windows} /></Col>
-                    <Col xs={12} md={6}><Statistic title="返回独立片段" value={result.matches.length} /></Col>
-                    <Col xs={12} md={6}><Statistic title="最高相似度" value={result.matches[0]?.similarity ?? '-'} precision={2} suffix="分" /></Col>
-                </Row>
-                <Table rowKey="rank" dataSource={result.matches} columns={columns} pagination={false} scroll={{ x: 1000 }} size="middle"
+            <Card className="analysis-card" variant="borderless" title="历史相似走势排名" extra={<Typography.Text type="secondary">基准：{result.target.start} ～ {result.target.end}</Typography.Text>}>
+                <div className="analysis-stats">
+                    <AnalysisStat title="基准 K 线数" value={result.target.bars} detail="固定匹配片段长度" icon={<NumberOutlined />} />
+                    <AnalysisStat title="有效历史窗口" value={result.scanned_windows} detail="已完成样本检索总数" icon={<DatabaseOutlined />} color="var(--purple)" />
+                    <AnalysisStat title="返回独立片段" value={result.matches.length} detail="互不重叠的历史匹配" icon={<CheckCircleOutlined />} color="var(--down)" />
+                    <AnalysisStat title="最高相似度" value={result.matches[0]?.similarity !== undefined ? `${result.matches[0].similarity.toFixed(2)} 分` : '—'} detail="形态标准化评分" icon={<TrophyOutlined />} color="var(--up)" />
+                </div>
+                <Table className="analysis-table" rowKey="rank" dataSource={result.matches} columns={columns} pagination={false} scroll={{ x: 1000 }} size="middle"
                     rowSelection={{ type: 'radio', selectedRowKeys: selected ? [selected.rank] : [], onChange: keys => setSelectedRank(keys[0]) }}
                     onRow={item => ({ onClick: () => setSelectedRank(item.rank), style: { cursor: 'pointer' } })}
                     locale={{ emptyText: result.message }} />
                 <Typography.Paragraph type="secondary" style={{ margin: '16px 0 0' }}>{result.method} 涨跌幅另列展示，成交量不参与本次形态评分。</Typography.Paragraph>
             </Card>
             {selected ? <>
-                <Card title="形态叠加（消除价格和波动幅度差异）" extra={<Space><Tag color="blue">基准</Tag><Tag color="purple">历史第 {selected.rank} 名</Tag><Tag color="orange">后续走势见图例</Tag></Space>}>
-                    <ReactECharts option={buildOverlayOption(result.target, selected, comparedMAs)} notMerge style={{ height: 360 }} />
+                <Card className="analysis-card" variant="borderless" title="形态叠加（消除价格和波动幅度差异）" extra={<Space><Tag color="blue">基准</Tag><Tag color="purple">历史第 {selected.rank} 名</Tag><Tag color="orange">后续走势见图例</Tag></Space>}>
+                    <ThemedChart option={buildOverlayOption(result.target, selected, comparedMAs)} height={360} />
                 </Card>
                 <Row gutter={[20, 20]}>
-                    <Col xs={24} xl={12}><Card title={`基准 K 线 · ${result.target.bars} 根`}><ReactECharts option={buildCandleOption(result.target, null, displayedMAs)} notMerge style={{ height: 360 }} /></Card></Col>
-                    <Col xs={24} xl={12}><Card title={`历史匹配 · ${selected.bars} 根 + 后续 ${selected.following.bars} 根`}><ReactECharts option={buildCandleOption(selected, selected.following, displayedMAs)} notMerge style={{ height: 360 }} /></Card></Col>
+                    <Col xs={24} xl={12}><Card className="analysis-card" variant="borderless" title={`基准 K 线 · ${result.target.bars} 根`}><ThemedChart option={buildCandleOption(result.target, null, displayedMAs)} height={360} /></Card></Col>
+                    <Col xs={24} xl={12}><Card className="analysis-card" variant="borderless" title={`历史匹配 · ${selected.bars} 根 + 后续 ${selected.following.bars} 根`}><ThemedChart option={buildCandleOption(selected, selected.following, displayedMAs)} height={360} /></Card></Col>
                 </Row>
                 <Typography.Text type="secondary">{displayedMAs.map(value => `MA${value}`).join('、')} 按当前 K 线周期计算，可点击图例显示或隐藏。叠加图中的均线实线为基准、虚线为历史。均线使用片段之前的历史数据；所选辅助均线历史不足的窗口不参与排名。修改配置后请重新查找，图表和排名以本次查询配置为准。</Typography.Text>
             </> : <Empty description={result.message} />}

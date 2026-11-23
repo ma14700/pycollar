@@ -32,10 +32,28 @@ class DailyMACDStrategyData(StrategyData):
     params = (('daily_dif', 'daily_dif'), ('daily_dea', 'daily_dea'))
 
 class BacktestEngine:
+    @staticmethod
+    def _analysis_bar_limit(period, strategy_params, StrategyClass=None, scan_window=None):
+        """Keep enough recent bars for MA144/55/20 warmup plus ~1 year of context."""
+        required = 145
+        history_requirement = getattr(StrategyClass, 'required_bars', None)
+        if callable(history_requirement):
+            try:
+                required = max(required, int(history_requirement(strategy_params)))
+            except (ValueError, TypeError):
+                pass
+        for key in ('slow_period', 'exit_period', 'ma_period', 'dkx_period'):
+            try:
+                required = max(required, int(strategy_params.get(key, 0)) + 1)
+            except (ValueError, TypeError):
+                pass
+        base = 220 if period == 'weekly' else 450 if period == 'daily' else 1500
+        return min(10000, max(base, required + (scan_window or 0) + 120))
+
     def _filter_params(self, StrategyClass, params):
         return filter_strategy_params(StrategyClass, params)
 
-    def run(self, symbol, period, strategy_params, initial_cash=1000000.0, start_date=None, end_date=None, strategy_name='TrendFollowingStrategy', market_type='futures', data_source='main', data_provider='akshare', as_of=None, history_start=None, contract_month=None, daily_history_start=None, synthesize_60=False, scan_window=None):
+    def run(self, symbol, period, strategy_params, initial_cash=1000000.0, start_date=None, end_date=None, strategy_name='TrendFollowingStrategy', market_type='futures', data_source='main', data_provider='akshare', as_of=None, history_start=None, contract_month=None, daily_history_start=None, synthesize_60=False, scan_window=None, max_history_bars=None):
         strategy_params = strategy_params.copy()
         contract_info = None
         try:
@@ -113,9 +131,12 @@ class BacktestEngine:
             strategy_params['start_date'] = start_date
             strategy_params['end_date'] = end_date # 注入结束日期，用于强制平仓
 
+            fetch_kwargs = {'synthesize_60': True} if synthesize_60 and period == '60' else {}
+            if max_history_bars is not None and data_provider == 'tqsdk' and start_date is None and history_start is None and as_of is None:
+                tq_len = max_history_bars * 5 + 20 if period == 'weekly' else max_history_bars + 20
+                fetch_kwargs['data_length'] = min(10000, tq_len)
             df_raw = fetch_data(symbol=symbol, period=period, market_type=market_type, start_date=fetch_start_date, end_date=end_date, data_source=data_source, data_provider=data_provider,
-                                cache_contract=True, required_start_date=start_date,
-                                **({'synthesize_60': True} if synthesize_60 and period == '60' else {}))
+                                cache_contract=True, required_start_date=start_date, **fetch_kwargs)
             if df_raw is not None:
                 df_raw = df_raw.copy()
                 if contract_info:
@@ -130,6 +151,8 @@ class BacktestEngine:
                     if first_bar not in df_raw.index:
                         raise ValueError('分析时的历史起点已超出当前行情窗口，请重新分析后查看详情')
                     df_raw = df_raw.loc[df_raw.index >= first_bar].copy()
+                elif max_history_bars is not None and start_date is None and len(df_raw) > max_history_bars:
+                    df_raw = df_raw.iloc[-max_history_bars:].copy()
             
             # 检查数据是否被截断 (数据源起始时间晚于请求时间 2 天以上)
             if start_date and df_raw is not None and not df_raw.empty:
@@ -411,12 +434,17 @@ class BacktestEngine:
             if scan_window is not None:
                 days = max(days, scan_window * (7 if period == 'weekly' else 2))
             start_date = (datetime.datetime.now() - datetime.timedelta(days=days)).strftime('%Y-%m-%d')
+        max_bars = None
+        if start_date is None and history_start is None and as_of is None:
+            StrategyClass = getattr(strategy, strategy_name, None)
+            max_bars = self._analysis_bar_limit(period, params, StrategyClass, scan_window)
         result = self.run(symbol=symbol, period=period, strategy_params=params,
                           initial_cash=10000000.0, start_date=start_date,
                           strategy_name=strategy_name, market_type=market_type,
                           data_provider=data_provider, data_source=data_source, as_of=as_of, history_start=history_start,
                           daily_history_start=daily_history_start, synthesize_60=synthesize_60,
-                          **({'scan_window': scan_window} if scan_window is not None else {}))
+                          **({'scan_window': scan_window} if scan_window is not None else {}),
+                          **({'max_history_bars': max_bars} if max_bars is not None else {}))
         if 'error' not in result:
             result['analysis_request'] = {
                 'symbol': symbol, 'period': period, 'market_type': market_type,

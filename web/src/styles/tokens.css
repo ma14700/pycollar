@@ -1,0 +1,92 @@
+:root,
+:root[data-theme='light'] {
+  --bg-canvas: #f3f6fb;
+  --bg-surface: #ffffff;
+  --bg-surface-2: #f8fafd;
+  --bg-surface-hover: #f1f5fc;
+  --bg-sider: #ffffff;
+  --bg-header: rgba(255, 255, 255, 0.88);
+  --bg-hero: linear-gradient(125deg, #eef4ff 0%, #f8faff 55%, #ffffff 100%);
+  --bg-hero-terminal: linear-gradient(120deg, #162d52 0%, #244a82 55%, #3164a3 100%);
+  --bg-badge-brand: #e8efff;
+
+  --border-subtle: #e6ecf5;
+  --border-default: #d7e1ef;
+  --border-accent: #b7ccfa;
+
+  --text-primary: #142238;
+  --text-secondary: #4e607a;
+  --text-muted: #7a8ba3;
+  --text-faint: #9aa8bd;
+
+  --brand: #3b6ef5;
+  --brand-hover: #2959dc;
+  --brand-soft: rgba(59, 110, 245, 0.1);
+  --brand-border: rgba(59, 110, 245, 0.25);
+
+  --up: #e03e4b;
+  --up-soft: rgba(224, 62, 75, 0.09);
+  --up-border: rgba(224, 62, 75, 0.28);
+
+  --down: #129c72;
+  --down-soft: rgba(18, 156, 114, 0.09);
+  --down-border: rgba(18, 156, 114, 0.28);
+
+  --warn: #d98218;
+  --warn-soft: rgba(217, 130, 24, 0.11);
+
+  --purple: #7c5ce6;
+  --purple-soft: rgba(124, 92, 230, 0.1);
+
+  --shadow-card: 0 2px 12px rgba(20, 38, 70, 0.04);
+  --shadow-elevated: 0 10px 30px rgba(20, 38, 70, 0.08);
+  --scrollbar-track: #edf2f8;
+  --scrollbar-thumb: #c3cede;
+  --scrollbar-thumb-hover: #9fb0c7;
+}
+
+:root[data-theme='dark'] {
+  --bg-canvas: #0a0f1a;
+  --bg-surface: #111827;
+  --bg-surface-2: #161f31;
+  --bg-surface-hover: #1b273d;
+  --bg-sider: #0e1422;
+  --bg-header: rgba(14, 20, 34, 0.88);
+  --bg-hero: linear-gradient(125deg, #141f36 0%, #111a2c 58%, #101725 100%);
+  --bg-hero-terminal: linear-gradient(120deg, #0f1f3d 0%, #17305c 55%, #1d3f75 100%);
+  --bg-badge-brand: rgba(91, 140, 255, 0.16);
+
+  --border-subtle: #1e293d;
+  --border-default: #293852;
+  --border-accent: #3d5a94;
+
+  --text-primary: #eaf0fa;
+  --text-secondary: #a9b8cf;
+  --text-muted: #7c8ea9;
+  --text-faint: #5e708c;
+
+  --brand: #5b8cff;
+  --brand-hover: #7aa3ff;
+  --brand-soft: rgba(91, 140, 255, 0.16);
+  --brand-border: rgba(91, 140, 255, 0.34);
+
+  --up: #ff5c6a;
+  --up-soft: rgba(255, 92, 106, 0.14);
+  --up-border: rgba(255, 92, 106, 0.32);
+
+  --down: #2dd49f;
+  --down-soft: rgba(45, 212, 159, 0.14);
+  --down-border: rgba(45, 212, 159, 0.32);
+
+  --warn: #f5a538;
+  --warn-soft: rgba(245, 165, 56, 0.15);
+
+  --purple: #a389f4;
+  --purple-soft: rgba(163, 137, 244, 0.16);
+
+  --shadow-card: 0 4px 18px rgba(0, 0, 0, 0.28);
+  --shadow-elevated: 0 14px 36px rgba(0, 0, 0, 0.42);
+  --scrollbar-track: #0e1422;
+  --scrollbar-thumb: #2a3952;
+  --scrollbar-thumb-hover: #3b4f70;
+}

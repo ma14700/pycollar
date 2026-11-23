@@ -128,18 +128,21 @@ def completed_weekly_bars(daily, now=None):
 
 
 def fetch_tq_data(symbol, period="daily", start_date=None, end_date=None, data_source="main",
-                  cache_contract=False, required_start_date=None):
+                  cache_contract=False, required_start_date=None, data_length=None):
     if period not in PERIODS and period != "weekly":
         raise ValueError("天勤支持周线、日线及 1/5/15/30/60 分钟线")
     resolved = tq_symbol(symbol, data_source)
     source_period = "daily" if period == "weekly" else period
+    cached = cache_contract and is_contract(symbol, data_source=data_source)
     def load():
-        result = run_worker({"action": "bars", "symbol": resolved, "period": source_period})
+        worker_request = {"action": "bars", "symbol": resolved, "period": source_period}
+        if data_length is not None and not cached:
+            worker_request["data_length"] = max(2, min(SERIES_LENGTH, int(data_length)))
+        result = run_worker(worker_request)
         frame = normalize_serial(result["bars"], source_period)
         frame.attrs['data_info'] = {'history_complete': result.get('history_complete', False)}
         return frame
 
-    cached = cache_contract and is_contract(symbol, data_source=data_source)
     if cached:
         # Keep the full warmup prefix and complete daily weeks before final filtering.
         df = MarketCache().candles('tqsdk', symbol, source_period, load, end_date=end_date,

@@ -32,7 +32,8 @@ def collect(request):
             date = pd.Timestamp(int(valid['datetime'].iloc[-1]), unit='ns', tz='UTC').tz_convert('Asia/Shanghai')
             return {'price': float(latest['close']), 'date': date.isoformat(sep=' ')}
         if request["action"] == "bars":
-            serial = api.get_kline_serial(request["symbol"], PERIODS[request["period"]], data_length=SERIES_LENGTH)
+            length = max(2, min(SERIES_LENGTH, int(request.get("data_length") or SERIES_LENGTH)))
+            serial = api.get_kline_serial(request["symbol"], PERIODS[request["period"]], data_length=length)
             while not api.is_serial_ready(serial):
                 if not api.wait_update(deadline=deadline):
                     raise TimeoutError

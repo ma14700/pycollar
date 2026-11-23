@@ -58,3 +58,38 @@ export function buildTomorrowDetailChart(data) {
     // Keep actual executions intact for the transaction table.
     return { ...data, signals: [...(entry ? [entry] : []), status] };
 }
+
+export function buildScanDetailChart(data, scanRecord = null, scanWindow = 20) {
+    const dates = data?.kline_data?.dates || [];
+    const bars = data?.kline_data?.values || [];
+    if (!dates.length || !bars.length) return data;
+    const windowSize = Math.max(1, Number(scanWindow) || 20);
+    const startIdx = Math.max(0, dates.length - windowSize);
+    const windowStartDate = dates[startIdx];
+    const windowTrades = (data.trades || []).filter(trade => trade.date && trade.date >= windowStartDate);
+    const pendingMarkers = (scanRecord?.raw_signals || [])
+        .filter(sig => sig.status === 'pending' && sig.signal_time && dates.includes(sig.signal_time))
+        .map(sig => ({
+            date: sig.signal_time,
+            price: sig.signal_price,
+            action: sig.action,
+            custom_label: `${sig.action}\n待成交`,
+            type: sig.action?.includes('空') ? 'sell' : 'buy',
+            itemStyle: { color: '#d98218' },
+        }));
+    const signals = [...windowTrades, ...pendingMarkers];
+    if (!signals.length) {
+        const entry = [...(data.trades || [])].reverse().find(trade => trade.opens_position);
+        const size = data.position_state?.size || 0;
+        if (entry) signals.push(entry);
+        if (size !== 0) {
+            signals.push({
+                date: dates.at(-1), price: bars.at(-1)[1], action: '当前持仓',
+                custom_label: size > 0 ? `多 ${size}手` : `空 ${Math.abs(size)}手`,
+                type: size < 0 ? 'sell' : 'buy',
+                itemStyle: { color: size > 0 ? '#ef232a' : '#14b143' },
+            });
+        }
+    }
+    return { ...data, signals };
+}

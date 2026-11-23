@@ -111,12 +111,13 @@ def fetch_stock_data(symbol='sh600000', period='daily', start_date=None, end_dat
         return None
 
 def fetch_data(symbol, period='5', market_type='futures', start_date=None, end_date=None, data_source='main', data_provider='akshare',
-               cache_contract=False, required_start_date=None, synthesize_60=False):
+               cache_contract=False, required_start_date=None, synthesize_60=False, data_length=None):
     if synthesize_60 and period == '60':
         from .synthetic_hour import synthesize_hour
         source = fetch_data(symbol, period='5', market_type=market_type, start_date=start_date,
                             end_date=end_date, data_source=data_source, data_provider=data_provider,
-                            cache_contract=cache_contract, required_start_date=required_start_date)
+                            cache_contract=cache_contract, required_start_date=required_start_date,
+                            **({'data_length': min(10000, int(data_length) * 12)} if data_length is not None else {}))
         required = required_start_date or start_date
         if required and source is not None and not source.empty:
             first = pd.Timestamp(source.index.min()).tz_localize(None)
@@ -128,10 +129,11 @@ def fetch_data(symbol, period='5', market_type='futures', start_date=None, end_d
         if market_type != 'futures':
             raise ValueError('天勤免费版在本平台仅支持期货，请切换原有来源获取股票数据')
         from .tq_provider import fetch_tq_data
+        extra = {'data_length': data_length} if data_length is not None else {}
         if use_cache:
             return fetch_tq_data(symbol, period, start_date, end_date, data_source,
-                                 cache_contract=True, required_start_date=required_start_date)
-        return fetch_tq_data(symbol, period, start_date, end_date, data_source)
+                                 cache_contract=True, required_start_date=required_start_date, **extra)
+        return fetch_tq_data(symbol, period, start_date, end_date, data_source, **extra)
     if data_provider == 'gm':
         if market_type != 'futures':
             raise ValueError('掘金数据源目前仅支持期货')

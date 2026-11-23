@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Checkbox, Col, DatePicker, Empty, Form, InputNumber, Modal, Row, Select, Space, Statistic, Switch, Table, Tabs, Tag, Typography } from 'antd';
 import { LineChartOutlined, PlayCircleOutlined } from '@ant-design/icons';
-import ReactECharts from 'echarts-for-react';
+import ThemedChart from '../../components/ThemedChart';
 import dayjs from 'dayjs';
 import axios from '../../utils/api.js';
 import DataProviderSelect from '../../components/DataProviderSelect';
@@ -20,7 +20,7 @@ const directionText = { golden: '金叉', death: '死叉' };
 const outcomeText = { up: '上涨', down: '下跌', flat: '平盘' };
 const fmt = value => value == null ? '—' : `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
 const fmtPoints = value => value == null ? '—' : `${value > 0 ? '+' : ''}${new Intl.NumberFormat('zh-CN',{maximumFractionDigits:8}).format(value)}`;
-const renderPoints = value => <span style={{color:value>0?'#cf1322':value<0?'#3f8600':'#888',fontWeight:600}}>{fmtPoints(value)}</span>;
+const renderPoints = value => <span className="tabular-nums" style={{ color: value > 0 ? 'var(--up)' : value < 0 ? 'var(--down)' : 'var(--text-muted)', fontWeight: 600 }}>{fmtPoints(value)}</span>;
 const ratioText = value => Number.isFinite(value) ? `${value.toFixed(2)} : 1` : '—';
 const averagePoints = value => Number.isFinite(value) ? new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2}).format(value) : '—';
 function ProfitLossRatio({stats}) {
@@ -135,7 +135,7 @@ export default function CandleAssistPage() {
         {title:'交叉时间',dataIndex:'signal',width:190,sorter:compareCrossText('signal'),defaultSortOrder:'descend'}, {title:'观察起点时间',dataIndex:'start',width:190,sorter:compareCrossText('start')}, {title:`${endpointLabel}时间`,dataIndex:'end',width:200,sorter:compareCrossText('end')},
         {title:'起点收盘价',dataIndex:'start_close',width:130,sorter:compareCrossNumber('start_close')}, {title:'终点收盘价',dataIndex:'end_close',width:130,sorter:compareCrossNumber('end_close')},
         {title:'结束原因',dataIndex:'exit_reason',width:120,render:v=><Tag color={v==='reverse'?'orange':'blue'}>{v==='reverse'?'反向交叉':'观察到期'}</Tag>},
-        {title:'间隔K线',dataIndex:'bars',width:120,sorter:compareCrossNumber('bars')}, {title:'涨跌幅',dataIndex:'return_pct',width:125,sorter:compareCrossNumber('return_pct'),render:v=><span style={{color:v>0?'#cf1322':v<0?'#3f8600':'#888',fontWeight:600}}>{fmt(v)}</span>},
+        {title:'间隔K线',dataIndex:'bars',width:120,sorter:compareCrossNumber('bars')}, {title:'涨跌幅',dataIndex:'return_pct',width:125,sorter:compareCrossNumber('return_pct'),render:v=><span className="tabular-nums" style={{color:v>0?'var(--up)':v<0?'var(--down)':'var(--text-muted)',fontWeight:600}}>{fmt(v)}</span>},
         {title:'盈亏点数',dataIndex:'profit_points',width:130,sorter:compareCrossNumber('profit_points'),render:renderPoints},
         {title:'结果',dataIndex:'outcome',width:80,render:v=>outcomeText[v]},
         {title:'查看',width:90,fixed:'right',render:(_,row)=><Button type="link" onClick={()=>setDetail(row)}>K线图</Button>},
@@ -188,13 +188,13 @@ export default function CandleAssistPage() {
                 </Card></Col>)}</Row>
                 <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginTop:22,gap:12,flexWrap:'wrap'}}><Typography.Text strong>胜率随观察根数变化</Typography.Text>
                     <Select aria-label="选择量化曲线" value={activeOptimization ? `${activeOptimization.pair}-${activeOptimization.direction}` : undefined} onChange={setOptimizationKey} style={{width:180}} options={optimization.map(item=>({value:`${item.pair}-${item.direction}`,label:`${item.pair} ${directionText[item.direction]}`}))}/></div>
-                {activeOptimization?.best ? <ReactECharts option={optimizationOption} notMerge style={{height:310}}/> : <Empty description="暂无完整样本"/>}
+                {activeOptimization?.best ? <ThemedChart option={optimizationOption} height={310} /> : <Empty description="暂无完整样本"/>}
                 <Typography.Text type="secondary">鼠标悬停查看每个根数的胜率和样本数；可缩放曲线。点击“查看历史K线”可查看最高胜率对应的每个样本。</Typography.Text>
             </Card>}
             <Modal title={bestDetail?`${selected.symbol} · ${bestDetail.pair} ${directionText[bestDetail.direction]} · 观察 ${bestDetail.best.bars} 根历史K线`:''} open={!!bestDetail} onCancel={()=>setBestDetail(null)} footer={null} width="min(1250px, 95vw)" destroyOnClose>
                 {bestDetail && (()=>{const events=bestDetail.events || []; const event=events[bestEventIndex]; const chart=aggregate ? runs.find(run=>run.symbol===event?.symbol)?.data?.chart : selected.data.chart; return <>
                     <Alert type="info" showIcon style={{marginBottom:12}} message={`最高胜率 ${bestDetail.best.match_pct}% · 符合 ${bestDetail.best.wins} / ${bestDetail.best.total} 次 · 延时 ${observationDelay} 根，观察 ${bestDetail.best.bars} 根`} description="选择下方历史样本查看行情；点击图例可显示或隐藏 MA20、MA55 和 MA144。"/>
-                    {bestDetail.complete===false ? <Alert type="warning" showIcon message="历史样本与汇总结果不一致，请重新量化判断"/> : event && chart ? <><Typography.Text strong>{event.symbol && `${event.symbol} · `}{event.signal} · {outcomeText[event.outcome]} {fmt(event.return_pct)}</Typography.Text><ReactECharts option={candleOption(chart,{...event,pair:bestDetail.pair},bestDetail.best.bars)} notMerge style={{height:460}}/></> : <Empty description="暂无该结果的K线数据，请重新量化判断"/>}
+                    {bestDetail.complete===false ? <Alert type="warning" showIcon message="历史样本与汇总结果不一致，请重新量化判断"/> : event && chart ? <><Typography.Text strong>{event.symbol && `${event.symbol} · `}{event.signal} · {outcomeText[event.outcome]} {fmt(event.return_pct)}</Typography.Text><ThemedChart option={candleOption(chart,{...event,pair:bestDetail.pair},bestDetail.best.bars)} height={460} /></> : <Empty description="暂无该结果的K线数据，请重新量化判断"/>}
                     <Table size="small" rowKey="index" dataSource={events.map((item,index)=>({...item,profit_points:crossProfitPoints(item),index}))} scroll={{x:1020}} pagination={{pageSize:5,showSizeChanger:false,showTotal:total=>`共 ${total} 条`}} rowClassName={row=>row.index===bestEventIndex?'ant-table-row-selected':''} columns={[
                         ...(aggregate?[{title:'合约',dataIndex:'symbol',width:100}]:[]),{title:'交叉时间',dataIndex:'signal',width:170},{title:'观察起点',dataIndex:'start',width:170},{title:'观察终点',dataIndex:'end',width:170},{title:'结束原因',dataIndex:'exit_reason',width:110,render:v=>v==='reverse'?'反向交叉':'观察到期'},
                         {title:'涨跌幅',dataIndex:'return_pct',width:100,render:fmt},{title:'盈亏点数',dataIndex:'profit_points',width:110,render:renderPoints},{title:'结果',dataIndex:'outcome',width:80,render:value=>outcomeText[value]},
@@ -202,9 +202,9 @@ export default function CandleAssistPage() {
                     ]}/></>;})()}
             </Modal>
             <Card className="assist-panel assist-distribution" title="交叉后涨跌分布" extra={<Typography.Text type="secondary">{aggregate?'合约样本汇总 · ':''}按已完成样本统计 · n 为样本数</Typography.Text>}>
-                <ReactECharts option={option} notMerge style={{height:Math.max(240,categories.length*48+85)}}/>
-                <Row gutter={[12,12]}>{categories.map(item=><Col xs={24} sm={12} xl={8} key={`${item.pair}-${item.direction}`}><Card size="small" style={{height:'100%',borderRadius:14,background:item.direction==='golden'?'linear-gradient(135deg,#fff5f5,#fff)':'linear-gradient(135deg,#effaf7,#fff)',borderColor:item.direction==='golden'?'#f8d9dc':'#d3efe7'}}>
-                    <Statistic title={`${item.pair} ${directionText[item.direction]}后${item.direction==='golden'?'上涨':'下跌'}概率`} value={item.match_pct==null?'暂无样本':item.match_pct} suffix={item.match_pct==null?'':'%'} precision={item.match_pct==null?undefined:2} valueStyle={{color:item.direction==='golden'?'#cf4251':'#278d77',fontWeight:700}}/>
+                <ThemedChart option={option} height={Math.max(240,categories.length*48+85)} />
+                <Row gutter={[12,12]}>{categories.map(item=><Col xs={24} sm={12} xl={8} key={`${item.pair}-${item.direction}`}><Card size="small" style={{height:'100%',borderRadius:14,background:item.direction==='golden'?'var(--up-soft)':'var(--down-soft)',borderColor:item.direction==='golden'?'var(--up-border)':'var(--down-border)'}}>
+                    <Statistic title={`${item.pair} ${directionText[item.direction]}后${item.direction==='golden'?'上涨':'下跌'}概率`} value={item.match_pct==null?'暂无样本':item.match_pct} suffix={item.match_pct==null?'':'%'} precision={item.match_pct==null?undefined:2} valueStyle={{color:item.direction==='golden'?'var(--up)':'var(--down)',fontWeight:700}}/>
                     <Typography.Text type="secondary">共 {item.total} 次 · 涨 {item.up} / 跌 {item.down} / 平 {item.flat}</Typography.Text><ProfitLossRatio stats={item}/>
                 </Card></Col>)}</Row>
                 <Typography.Paragraph type="secondary" style={{margin:'16px 0 0'}}>未完成样本：{groups.map(group=>`${group.pair} ${group.pending} 次`).join(' · ')}</Typography.Paragraph>
@@ -220,7 +220,7 @@ export default function CandleAssistPage() {
             </Card>
             <Modal title={detail?`${detail.symbol || selected.symbol} · ${detail.pair} ${directionText[detail.direction]} K线详情`:''} open={!!detail} onCancel={()=>setDetail(null)} footer={null} width="min(1200px, 95vw)" destroyOnClose>
                 {detail && <><Alert type="info" showIcon style={{marginBottom:12}} message={`${detail.start} 至 ${detail.end} · ${detail.bars} 根K线 · 涨跌幅 ${fmt(detail.return_pct)}`} description={`标记显示交叉、观察起点及${endpointLabel}；点击图例可显示或隐藏均线，拖动缩放条可查看前后行情。`}/>
-                    {(()=>{const chart=aggregate ? runs.find(run=>run.symbol===detail.symbol)?.data?.chart : selected.data.chart; return chart && chart.dates.includes(detail.start) && chart.dates.includes(detail.end) ? <ReactECharts option={candleOption(chart,detail,observationBars)} notMerge style={{height:540}}/> : <Empty description="此结果暂无K线数据，请重新分析"/>;})()}</>}
+                    {(()=>{const chart=aggregate ? runs.find(run=>run.symbol===detail.symbol)?.data?.chart : selected.data.chart; return chart && chart.dates.includes(detail.start) && chart.dates.includes(detail.end) ? <ThemedChart option={candleOption(chart,detail,observationBars)} height={540} /> : <Empty description="此结果暂无K线数据，请重新分析"/>;})()}</>}
             </Modal>
         </>}
     </div>;

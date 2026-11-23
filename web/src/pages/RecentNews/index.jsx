@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Col, Empty, List, Row, Select, Space, Spin, Tag, Typography } from 'antd';
 import { ClockCircleOutlined, GlobalOutlined, ReadOutlined, ReloadOutlined } from '@ant-design/icons';
 import axios from '../../utils/api.js';
+import { AnalysisHero } from '../../components/AnalyticsUi';
 import MarketQuoteBar from './MarketQuoteBar';
 import './style.css';
 
@@ -74,17 +75,18 @@ const RecentNewsPage = () => {
     }, [provider]);
 
     return <div className="recent-news-page">
-        <div className="recent-news-header">
-            <div>
-                <Typography.Title level={3} style={{ margin: '0 0 8px' }}><ReadOutlined /> 近期消息</Typography.Title>
-                <Typography.Text type="secondary">最近三天（滚动72小时）的公开新闻，按发布时间从新到旧排列。</Typography.Text>
-            </div>
-            <Space wrap>
-                <Typography.Text>新闻数据源</Typography.Text>
-                <Select aria-label="新闻数据源" value={provider} options={providerOptions} onChange={setProvider} style={{ width: 220 }} />
-                <Button type="primary" icon={<ReloadOutlined />} loading={loading} onClick={() => loadNews(true)}>刷新消息</Button>
-            </Space>
-        </div>
+        <AnalysisHero
+            icon={<ReadOutlined />}
+            eyebrow="MARKET INTELLIGENCE"
+            title="近期消息与大宗行情"
+            description="滚动 72 小时全球重点财经快讯与核心大宗商品报价，按北京时间倒序更新。"
+            extra={
+                <Space wrap>
+                    <Select aria-label="新闻数据源" value={provider} options={providerOptions} onChange={setProvider} style={{ width: 220 }} />
+                    <Button type="primary" icon={<ReloadOutlined />} loading={loading} onClick={() => loadNews(true)}>刷新消息</Button>
+                </Space>
+            }
+        />
         <MarketQuoteBar />
         <Alert type="info" showIcon icon={<ClockCircleOutlined />} message="中东 · 美国 · 原油"
             description={<Space direction="vertical" size={2}>

@@ -100,3 +100,19 @@ class SymbolScanTests(unittest.TestCase):
         self.assertEqual((missing['symbol'], missing['status']), ('MISSING', 'error'))
         self.assertIn('未找到', missing['error'])
         self.assertEqual((short['status'], short['available_bars'], short['raw_signals']), ('insufficient_history', 0, []))
+
+    def test_default_daily_scan_limits_tq_fetch_and_keeps_ma144_warmup(self):
+        dates = pd.date_range('2018-01-01', periods=2000, freq='B')
+        closes = [100 + (i % 40) for i in range(2000)]
+        large = pd.DataFrame({
+            'Open': closes, 'Close': closes,
+            'High': [c + 2 for c in closes], 'Low': [c - 2 for c in closes], 'Volume': 100,
+        }, index=dates)
+        with patch.object(engine, 'fetch_data', return_value=large) as fetch:
+            row, = self.engine.scan_signals(['JM0'], 'daily', 5, {'fixed_size': 1},
+                                           strategy_name='MA20MA144LongOnlyStrategy', data_provider='tqsdk')
+            detail = self.engine.analyze_detail(**row['analysis_request'])
+        self.assertEqual(fetch.call_args_list[0].kwargs['data_length'], 470)
+        self.assertEqual(row['data_info']['bars'], 450)
+        self.assertEqual(detail['data_info']['bars'], 450)
+        self.assertIsNotNone(detail['kline_data']['ma']['ma144'][143])

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTomorrowAnalysisRequest, getTomorrowDetailRequest, buildTomorrowDetailChart } from '../src/utils/tomorrowStrategy.js';
+import { buildTomorrowAnalysisRequest, getTomorrowDetailRequest, buildTomorrowDetailChart, buildScanDetailChart } from '../src/utils/tomorrowStrategy.js';
 import { buildMovingAverageSeries } from '../src/utils/chartMovingAverages.js';
 
 test('analysis strips blank parameters and retains explicit false and zero', () => {
@@ -48,4 +48,29 @@ test('single MA55 strategy does not create duplicate MA55 reference lines', () =
     const series = buildMovingAverageSeries({ ma: { strategy_fast: [null, 100], strategy_fast_label: 'MA55', ma55: [99, 100] } });
     assert.equal(series.filter(line => line.name === 'MA55').length, 1);
     assert.deepEqual(series.find(line => line.name === 'MA55').data, [null, 100]);
+});
+
+test('scan detail chart filters out old trades outside scan_window and marks pending scan signals', () => {
+    const data = {
+        position_state: { size: 2 },
+        kline_data: {
+            dates: ['d1', 'd2', 'd3', 'd4', 'd5'],
+            values: [[10, 11, 9, 12], [11, 12, 10, 13], [12, 13, 11, 14], [13, 14, 12, 15], [14, 15, 13, 16]],
+        },
+        trades: [
+            { date: 'd1', action: '开多', opens_position: true, position: 2, price: 10 },
+            { date: 'd4', action: '平多', opens_position: false, position: 0, price: 14 },
+        ],
+    };
+    const scanRecord = {
+        raw_signals: [
+            { status: 'pending', action: '开空', signal_time: 'd5', signal_price: 15 },
+        ],
+    };
+    const chart = buildScanDetailChart(data, scanRecord, 2);
+    assert.equal(chart.signals.length, 2);
+    assert.equal(chart.signals[0].date, 'd4');
+    assert.equal(chart.signals[1].date, 'd5');
+    assert.equal(chart.signals[1].custom_label, '开空\n待成交');
+    assert.equal(chart.trades.length, 2);
 });

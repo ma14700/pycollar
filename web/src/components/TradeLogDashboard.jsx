@@ -9,7 +9,7 @@ const kinds = {
     signal: { label: '信号', color: '#e4a746' }, system: { label: '系统', color: '#91a0b5' },
     warning: { label: '异常', color: '#dc4b57' }, info: { label: '信息', color: '#55b8b2' },
 };
-const tooltip = { trigger: 'axis', renderMode: 'richText', backgroundColor: '#fff', borderColor: '#e5eaf2', textStyle: { color: '#475569' } };
+const tooltip = { trigger: 'axis', renderMode: 'richText' };
 
 export default function TradeLogDashboard({ results, filename = 'trading-logs.csv' }) {
     const [filters, setFilters] = useState({});
@@ -20,7 +20,7 @@ export default function TradeLogDashboard({ results, filename = 'trading-logs.cs
     const filtered = useMemo(() => filterLogRows(rows, filters), [rows, filters]);
     const summary = useMemo(() => summarizeLogs(filtered), [filtered]);
     const symbols = useMemo(() => [...new Set(rows.map(row => row.symbol).filter(Boolean))], [rows]);
-    const strategies = useMemo(() => [...new Map(rows.filter(row => row.strategy).map(row => [row.strategy, {value:row.strategy,label:row.strategyLabel}])).values()], [rows]);
+    const strategies = useMemo(() => [...new Map(rows.filter(row => row.strategy).map(row => [row.strategy, { value: row.strategy, label: row.strategyLabel }])).values()], [rows]);
     const multipleRuns = new Set(rows.map(row => row.runIndex)).size > 1;
     const latest = useMemo(() => [...filtered].reverse(), [filtered]);
     useEffect(() => { setFilters({}); setPage(1); }, [results]);
@@ -28,16 +28,16 @@ export default function TradeLogDashboard({ results, filename = 'trading-logs.cs
     const profitOption = {
         tooltip: { ...tooltip, valueFormatter: value => formatNumber(value) },
         grid: { left: 65, right: 24, top: 22, bottom: 56 },
-        xAxis: { type: 'category', data: summary.points.map(row => row.date || '未标时间'), boundaryGap: false, axisLine: { lineStyle: { color: '#dbe3ee' } }, axisLabel: { color: '#8b96a8', formatter: value => value.slice(0, 10) }, axisTick: { show: false } },
-        yAxis: { type: 'value', axisLabel: { color: '#8b96a8', formatter: value => Math.abs(value) >= 10000 ? `${(value / 10000).toFixed(1)}万` : value }, splitLine: { lineStyle: { color: '#eef2f7', type: 'dashed' } } },
+        xAxis: { type: 'category', data: summary.points.map(row => row.date || '未标时间'), boundaryGap: false, axisLabel: { formatter: value => value.slice(0, 10) }, axisTick: { show: false } },
+        yAxis: { type: 'value', axisLabel: { formatter: value => Math.abs(value) >= 10000 ? `${(value / 10000).toFixed(1)}万` : value }, splitLine: { lineStyle: { type: 'dashed' } } },
         series: [{ name: '累计结算净利', type: 'line', data: summary.points.map(row => Number(row.cumulative.toFixed(2))), showSymbol: summary.points.length < 20,
-            lineStyle: { width: 2.5, color: '#4f7ff1' }, itemStyle: { color: '#4f7ff1' }, areaStyle: { color: '#edf2ff' },
-            markLine: { symbol: 'none', silent: true, lineStyle: { color: '#b8c5d9', type: 'dashed' }, label: { show: false }, data: [{ yAxis: 0 }] } }],
+            lineStyle: { width: 2.5, color: '#5b8cff' }, itemStyle: { color: '#5b8cff' }, areaStyle: { color: 'rgba(91, 140, 255, 0.14)' },
+            markLine: { symbol: 'none', silent: true, lineStyle: { color: '#94a3b8', type: 'dashed' }, label: { show: false }, data: [{ yAxis: 0 }] } }],
         dataZoom: summary.points.length > 40 ? [{ type: 'inside' }] : [],
     };
     const distributionOption = {
         tooltip: { trigger: 'item', renderMode: 'richText', formatter: '{b}  {c} 条（{d}%）' },
-        legend: { bottom: 0, icon: 'circle', itemWidth: 8, itemHeight: 8, textStyle: { color: '#718098', fontSize: 12 } },
+        legend: { bottom: 0, icon: 'circle', itemWidth: 8, itemHeight: 8, textStyle: { fontSize: 12 } },
         series: [{ type: 'pie', radius: ['50%', '72%'], center: ['50%', '43%'], avoidLabelOverlap: true,
             label: { show: false }, emphasis: { label: { show: true, fontSize: 15, fontWeight: 600, formatter: '{b}\n{c} 条' } },
             itemStyle: { borderColor: '#fff', borderWidth: 4, borderRadius: 5 },
@@ -46,7 +46,7 @@ export default function TradeLogDashboard({ results, filename = 'trading-logs.cs
     };
     const columns = [
         { title: '时间', key: 'time', width: 164, render: (_, row) => <div className="analysis-primary">{row.date || '未标时间'}</div> },
-        { title: '合约 / 策略', key: 'instrument', width: 240, render: (_, row) => <><Tag color="blue">{row.symbol || '未记录合约'}</Tag><div style={{marginTop:5,fontSize:12}}>{row.strategyLabel}</div></> },
+        { title: '合约 / 策略', key: 'instrument', width: 240, render: (_, row) => <><Tag color="blue">{row.symbol || '未记录合约'}</Tag><div style={{ marginTop: 5, fontSize: 12 }}>{row.strategyLabel}</div></> },
         { title: '事件', key: 'kind', width: 110, render: (_, row) => <Tag color={kinds[row.kind].color}>{row.action || kinds[row.kind].label}</Tag> },
         { title: '价格', dataIndex: 'price', align: 'right', width: 95, render: value => <span className="analysis-num">{formatNumber(value)}</span> },
         { title: '数量', dataIndex: 'size', align: 'right', width: 75, render: value => formatNumber(value, 0) },
@@ -63,7 +63,7 @@ export default function TradeLogDashboard({ results, filename = 'trading-logs.cs
             <AnalysisStat title="成交手续费" value={formatNumber(summary.fees)} detail="当前筛选范围内的成交费用" icon={<FileTextOutlined />} color="#c58a30" />
         </div>
         <div className="analysis-filter-card"><div className="analysis-filters">
-            <Input className="analysis-filter-query" prefix={<SearchOutlined style={{ color: '#94a3b8' }} />} placeholder="搜索信号、交易动作或日志内容" value={filters.query || ''} allowClear onChange={event => update({ query: event.target.value })} />
+            <Input className="analysis-filter-query" prefix={<SearchOutlined style={{ color: 'var(--text-faint)' }} />} placeholder="搜索信号、交易动作或日志内容" value={filters.query || ''} allowClear onChange={event => update({ query: event.target.value })} />
             {symbols.length > 0 && <Select aria-label="日志合约" placeholder="全部合约 / 品种" showSearch optionFilterProp="label" allowClear value={filters.symbol} onChange={symbol => update({ symbol })} options={symbols.map(symbol => ({ value: symbol, label: symbol }))} style={{ width: 170 }} />}
             {strategies.length > 0 && <Select aria-label="日志策略" placeholder="全部策略" showSearch optionFilterProp="label" allowClear value={filters.strategy} onChange={strategy => update({ strategy })} options={strategies} style={{ width: 240 }} />}
             <Select aria-label="日志事件类型" placeholder="全部事件" allowClear value={filters.kind} onChange={kind => update({ kind })} options={Object.entries(kinds).map(([value, item]) => ({ value, label: item.label }))} style={{ width: 125 }} />

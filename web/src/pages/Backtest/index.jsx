@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Card, Form, Input, InputNumber, Select, Button, Row, Col, message, Alert, DatePicker, Tooltip } from 'antd';
+import { Card, Form, Input, InputNumber, Select, Button, Row, Col, message, Alert, DatePicker, Tooltip, Divider } from 'antd';
 import { 
   SafetyCertificateOutlined, 
   PlayCircleOutlined,
   SaveOutlined,
   ReloadOutlined,
-  DashboardOutlined
+  DashboardOutlined,
+  LineChartOutlined
 } from '@ant-design/icons';
 import axios from '../../utils/api.js';
 import dayjs from 'dayjs';
@@ -327,10 +328,11 @@ const BacktestPage = () => {
   };
 
   return (
-    <div ref={pageRef} className="backtest-page" style={{ height: '100%', minHeight: 0, boxSizing: 'border-box', padding: '24px', overflow: 'hidden' }}>
-        <Row gutter={24} style={{ height: '100%', minHeight: 0 }}>
+    <div ref={pageRef} className="backtest-page" style={{ height: '100%', minHeight: 0, boxSizing: 'border-box', padding: '20px 24px', overflow: 'hidden' }}>
+        <Row gutter={20} style={{ height: '100%', minHeight: 0 }}>
             <Col span={isFullScreen ? 0 : 6} style={{ height: '100%', minHeight: 0, minWidth: 0, display: isFullScreen ? 'none' : 'block' }}>
-            <Card ref={configRef} title={<span><SafetyCertificateOutlined /> 策略配置</span>} variant="borderless" style={{ height: '100%', borderRadius: '8px', boxShadow: '0 1px 2px rgba(0,0,0,0.05)', overflowY: 'auto' }}>
+            <Card ref={configRef} className="analysis-card" title={<span style={{ fontWeight: 700 }}><SafetyCertificateOutlined style={{ color: 'var(--brand)', marginRight: 6 }} />策略配置</span>} variant="borderless" style={{ height: '100%', overflowY: 'auto' }}>
+                <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '1px', color: 'var(--text-muted)', marginBottom: 12 }}>01 · 标的与行情</div>
                 <Form form={form} layout="vertical" onFinish={onFinish} 
                     onValuesChange={(changedValues, allValues) => {
                         setSavedFormValues(allValues);
@@ -444,6 +446,9 @@ const BacktestPage = () => {
                     quoteInfo={quoteInfo} 
                 />
 
+                <Divider style={{ margin: '14px 0' }} />
+                <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '1px', color: 'var(--text-muted)', marginBottom: 12 }}>02 · 策略与执行</div>
+
                 <StrategyConfigFields
                     strategyType={strategyType}
                     selectedStrategies={selectedStrategies}
@@ -480,12 +485,12 @@ const BacktestPage = () => {
                             </Col>
                         ))}
                     </Row>
-                    <div style={{ color: '#8b96a8', fontSize: 12, lineHeight: 1.7, marginTop: -8, marginBottom: 20 }}>
+                    <div style={{ color: 'var(--text-muted)', fontSize: 12, lineHeight: 1.7, marginTop: -8, marginBottom: 20 }}>
                         默认 0 = 不额外延迟，下一根开盘成交；1 沿用下一根开盘，2 = 第二根开盘。适用于信号市价单；反手取两者较大值，止盈止损挂单保持触价成交。
                     </div>
                 </StrategyConfigFields>
 
-                <Form.Item>
+                <Form.Item style={{ marginBottom: 10 }}>
                     <Button 
                     type="primary" 
                     htmlType="submit" 
@@ -494,32 +499,31 @@ const BacktestPage = () => {
                     size="large"
                     icon={<PlayCircleOutlined />}
                     style={{ 
-                        height: '48px', 
-                        fontSize: '18px', 
-                        fontWeight: 'bold', 
-                        borderRadius: '6px', 
-                        background: 'linear-gradient(90deg, #1890ff 0%, #096dd9 100%)', 
-                        border: 'none',
-                        boxShadow: '0 4px 14px 0 rgba(24, 144, 255, 0.39)'
+                        height: '44px', 
+                        fontSize: '15px', 
+                        fontWeight: 600, 
+                        borderRadius: '10px', 
                     }}
                     >
                     开始回测
                     </Button>
                 </Form.Item>
-                <Form.Item>
+                <Row gutter={10}>
+                    <Col span={12}>
                         <Tooltip title="保存当前回测配置和结果">
-                        <Button icon={<SaveOutlined />} onClick={handleSaveBacktest} loading={saving} block size="large" disabled={!results}>
-                            保存回测结果
+                        <Button icon={<SaveOutlined />} onClick={handleSaveBacktest} loading={saving} block disabled={!results}>
+                            保存结果
                         </Button>
                         </Tooltip>
-                </Form.Item>
-                <Form.Item>
+                    </Col>
+                    <Col span={12}>
                         <Tooltip title="重新运行回测以刷新图表">
-                        <Button icon={<ReloadOutlined />} onClick={form.submit} disabled={loading} block size="large">
+                        <Button icon={<ReloadOutlined />} onClick={form.submit} disabled={loading} block>
                             刷新图表
                         </Button>
                         </Tooltip>
-                </Form.Item>
+                    </Col>
+                </Row>
                 </Form>
             </Card>
             </Col>
@@ -544,11 +548,31 @@ const BacktestPage = () => {
                     display: 'flex', 
                     justifyContent: 'center', 
                     alignItems: 'center',
-                    flexDirection: 'column',
-                    color: '#999'
+                    padding: 24,
                 }}>
-                    <DashboardOutlined style={{ fontSize: '64px', marginBottom: '16px', color: '#e6f7ff' }} />
-                    <div style={{ fontSize: '16px' }}>请在左侧配置策略参数并点击"开始回测"</div>
+                    <div style={{
+                        maxWidth: 520,
+                        width: '100%',
+                        background: 'var(--bg-hero)',
+                        border: '1px solid var(--border-subtle)',
+                        borderRadius: 18,
+                        padding: '36px 32px',
+                        textAlign: 'center',
+                        boxShadow: 'var(--shadow-card)',
+                    }}>
+                        <div style={{ width: 58, height: 58, margin: '0 auto 16px', borderRadius: 16, background: 'var(--brand-soft)', border: '1px solid var(--brand-border)', display: 'grid', placeItems: 'center', fontSize: 26, color: 'var(--brand)' }}>
+                            <LineChartOutlined />
+                        </div>
+                        <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 8 }}>策略回测可视化工作台</div>
+                        <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: 20 }}>
+                            支持多品种 × 多策略组合回测、具体合约窗口锁定、水下回撤分析及 K 线信号标注。请在左侧完成配置后点击「开始回测」。
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'center', gap: 16, fontSize: 12, color: 'var(--text-muted)', flexWrap: 'wrap' }}>
+                            <span><DashboardOutlined style={{ marginRight: 4, color: 'var(--brand)' }} />多维绩效</span>
+                            <span><LineChartOutlined style={{ marginRight: 4, color: 'var(--brand)' }} />权益与回撤联动</span>
+                            <span><SafetyCertificateOutlined style={{ marginRight: 4, color: 'var(--brand)' }} />v2 保证金口径</span>
+                        </div>
+                    </div>
                 </div>
             )}
             </Col>
