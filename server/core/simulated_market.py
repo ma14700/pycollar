@@ -5,6 +5,9 @@ from .data_loader import fetch_data, fetch_futures_data
 from .market_cache import is_contract
 from .constants import get_multiplier
 from .contract_backtest import contract_window
+from .gm_provider import DAILY_HISTORY_DAYS
+
+WEIGHTED_REPLAY_HISTORY_WEEKS = 156
 
 
 def _replay_scope(symbol, start_date, data_provider, data_source):
@@ -83,6 +86,7 @@ def load_replay_market(symbol, start_date=None, synthesize_60=False, data_provid
     close = prices.Close
     ma20 = close.rolling(20, min_periods=20).mean()
     ma55 = close.rolling(55, min_periods=55).mean()
+    ma144 = close.rolling(144, min_periods=144).mean()
     dif = close.ewm(span=12, adjust=False, min_periods=12).mean() - close.ewm(span=26, adjust=False, min_periods=26).mean()
     dea = dif.ewm(span=9, adjust=False, min_periods=9).mean()
     macd = (dif-dea)*2
@@ -92,15 +96,20 @@ def load_replay_market(symbol, start_date=None, synthesize_60=False, data_provid
             'analysis_window': {'start': start.strftime('%Y-%m-%d'), 'end': window['end_date'], 'default_start': window['start_date']} if window else None,
             'dates':df.index.strftime('%Y-%m-%d %H:%M:%S').tolist(),
             'ohlc':prices[['Open','Close','Low','High']].to_numpy(dtype=float).tolist(),
-            'ma20':numbers(ma20), 'ma55':numbers(ma55), 'dif':numbers(dif), 'dea':numbers(dea), 'macd':numbers(macd),
+            'ma20':numbers(ma20), 'ma55':numbers(ma55), 'ma144':numbers(ma144),
+            'dif':numbers(dif), 'dea':numbers(dea), 'macd':numbers(macd),
             'data_info':{**info, 'symbol':symbol, 'provider':data_provider, 'data_source':data_source, 'provider_name':info.get('provider_name') or {'tqsdk':'天勤 TqSdk 免费版','gm':'掘金量化','akshare':'新浪财经'}[data_provider], 'period':'60', 'start':str(df.index.min()), 'end':str(df.index.max()), 'bars':len(df)}}
 
 
 def load_replay_daily(symbol, start_date=None, data_provider='tqsdk', data_source='main'):
-    """Daily reference candles; the client only exposes data before the replay cursor."""
+    """Daily reference candles and warmup for the synchronized weekly indicators."""
     start, window = _replay_scope(symbol, start_date, data_provider, data_source)
     end_date = window['end_date'] if window else None
-    fetch_start = (start - pd.Timedelta(days=180)).strftime('%Y-%m-%d') if data_provider == 'gm' else None
+    fetch_start = None
+    if data_provider == 'gm':
+        warmup = (pd.Timedelta(weeks=WEIGHTED_REPLAY_HISTORY_WEEKS) if data_source == 'weighted'
+                  else pd.Timedelta(days=DAILY_HISTORY_DAYS))
+        fetch_start = (start - warmup).strftime('%Y-%m-%d')
     if data_provider == 'akshare' and not window:
         df = fetch_futures_data(symbol, period='daily', data_source=data_source, strict=True)
     else:

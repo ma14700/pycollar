@@ -27,7 +27,7 @@ function tradingDayInfo(timestamp, dailyDates) {
 export function replayTradingDay(timestamp, dailyDates) {
     return tradingDayInfo(timestamp,dailyDates).day;
 }
-function movingAverage(bars, period) {
+export function movingAverage(bars, period) {
     let sum=0;
     return bars.map((bar,index)=>{sum+=bar[1];if(index>=period)sum-=bars[index-period][1];return index+1>=period?sum/period:null;});
 }
@@ -50,17 +50,75 @@ function calculateMacd(bars) {
     const macd=dif.map((value,i)=>value==null || dea[i]==null ? null : 2*(value-dea[i]));
     return {dif,dea,macd};
 }
-export function buildReplayDaily(market, daily, cursor) {
-    if(!market || !daily || cursor<0 || cursor>=market.dates.length) return null;
-    const {day,estimated}=tradingDayInfo(market.dates[cursor],daily.dates);
+
+function replayIndicators(bars) {
+    return {ma20:movingAverage(bars,20),ma55:movingAverage(bars,55),ma144:movingAverage(bars,144),
+        ...calculateMacd(bars),...calculateDkx(bars)};
+}
+
+function visibleDailyCandles(market,daily,timestamp,cursor) {
+    const {day,estimated}=tradingDayInfo(timestamp,daily.dates);
     const stop=lowerBound(daily.dates,day);
     const dates=daily.dates.slice(0,stop), bars=daily.ohlc.slice(0,stop).map(bar=>bar.slice());
+    const latest=market?.dates[cursor];
+    if (!latest || replayTradingDay(latest,daily.dates)!==day) {
+        return {day,dates,ohlc:bars,currentBars:0,estimated};
+    }
     let first=cursor;
     while(first>0 && replayTradingDay(market.dates[first-1],daily.dates)===day) first--;
     const visible=market.ohlc.slice(first,cursor+1);
-    if(!visible.length) return null;
     const current=[visible[0][0],visible.at(-1)[1],Math.min(...visible.map(bar=>bar[2])),Math.max(...visible.map(bar=>bar[3]))];
     dates.push(day);bars.push(current);
-    return {day,dates,ohlc:bars,ma20:movingAverage(bars,20),ma55:movingAverage(bars,55),
-        ...calculateMacd(bars),...calculateDkx(bars),currentBars:visible.length,estimated};
+    return {day,dates,ohlc:bars,currentBars:visible.length,estimated};
+}
+
+export function buildReplayDaily(market,daily,cursor) {
+    const timestamp=market?.dates[cursor];
+    if (!daily || !timestamp) return null;
+    const visible=visibleDailyCandles(market,daily,timestamp,cursor);
+    return {...visible,...replayIndicators(visible.ohlc)};
+}
+
+function replayWeekEnd(day) {
+    const daysSinceMonday=(new Date(`${day}T00:00:00Z`).getUTCDay()+6)%7;
+    return shiftDay(day,4-daysSinceMonday);
+}
+
+export function buildWeightedReplayWeekly(daily,market,timestamp,clockAtBarEnd=false) {
+    if (!daily || !timestamp) return null;
+    let limit=timestamp;
+    if (clockAtBarEnd) {
+        // A Sina bar is stamped at the end. Its TqSdk reference uses bar starts.
+        const time=new Date(`${timestamp.replace(' ','T')}Z`);
+        time.setUTCHours(time.getUTCHours()-1);
+        limit=time.toISOString().slice(0,19).replace('T',' ');
+    }
+    const last=market ? lowerBound(market.dates,`${limit}~`)-1 : -1;
+    return buildReplayWeekly(visibleDailyCandles(market,daily,timestamp,last));
+}
+
+export function buildReplayWeekly(dailyView) {
+    if (!dailyView?.dates.length) return null;
+    const dates=[], bars=[];
+    let tradingDays=0;
+    // Historical daily bars and the in-progress replay day share the trading calendar.
+    dailyView.dates.forEach((day,index)=>{
+        const friday=replayWeekEnd(day);
+        const [open,close,low,high]=dailyView.ohlc[index];
+        if (friday!==dates.at(-1)) {
+            dates.push(friday);
+            bars.push([open,close,low,high]);
+            tradingDays=1;
+        } else {
+            const previous=bars.at(-1);
+            previous[1]=close;
+            previous[2]=Math.min(previous[2],low);
+            previous[3]=Math.max(previous[3],high);
+            tradingDays++;
+        }
+    });
+    const lastWeek=dates.at(-1);
+    const weekEnd=dailyView.day ? replayWeekEnd(dailyView.day) : lastWeek;
+    return {dates,ohlc:bars,...replayIndicators(bars),weekStart:shiftDay(weekEnd,-4),weekEnd,
+        tradingDays:lastWeek===weekEnd?tradingDays:0,currentBars:dailyView.currentBars,estimated:dailyView.estimated};
 }

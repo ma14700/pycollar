@@ -312,6 +312,13 @@ class CatalogEndpointTests(unittest.TestCase):
             self.assertEqual(build.call_count, 1)
             self.assertGreater(len(first['futures']), 20)
 
+    def test_futures_catalog_refreshes_old_silver_label(self):
+        import main
+        self.cache.resource('symbols:v1:futures', lambda: {'futures': [{'code': 'AG0', 'name': 'AG (白银)'}]})
+        rows = main.get_symbols('futures')['futures']
+        silver, = (row for row in rows if row['code'] == 'AG0')
+        self.assertEqual(silver['name'], 'AG (沪银 / 白银)')
+
 
 if __name__ == '__main__':
     unittest.main()

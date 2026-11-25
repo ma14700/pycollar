@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildReplayDaily,replayTradingDay} from '../src/utils/replayDaily.js';
+import {buildReplayDaily,buildReplayWeekly,buildWeightedReplayWeekly,replayTradingDay} from '../src/utils/replayDaily.js';
 import {calculateDkx} from '../src/utils/dkx.js';
 
 test('night session advances to next trading date across weekends and holidays',()=>{
@@ -26,12 +26,19 @@ test('daily candle evolves only from revealed 60-minute bars and hides future da
 });
 
 test('partial daily moving averages use preceding daily closes and current close',()=>{
-    const dates=Array.from({length:60},(_,i)=>new Date(Date.UTC(2026,0,i+1)).toISOString().slice(0,10));
+    const dates=Array.from({length:150},(_,i)=>new Date(Date.UTC(2026,0,i+1)).toISOString().slice(0,10));
     const daily={dates,ohlc:dates.map((_,i)=>[i+1,i+1,i+1,i+1])};
     const day=dates[55], market={dates:[`${day} 09:00:00`],ohlc:[[100,100,100,100]]};
     const result=buildReplayDaily(market,daily,0);
     assert.equal(result.ma20.at(-1),(Array.from({length:19},(_,i)=>37+i).reduce((a,b)=>a+b,0)+100)/20);
     assert.equal(result.ma55.at(-1),(Array.from({length:54},(_,i)=>2+i).reduce((a,b)=>a+b,0)+100)/55);
+    assert.equal(result.ma144.at(-1),null);
+    const lateDay=dates[143];
+    const lateMarket={dates:[`${lateDay} 09:00:00`,`${lateDay} 10:00:00`],ohlc:[[150,150,150,150],[151,160,151,160]]};
+    const first=buildReplayDaily(lateMarket,daily,0), next=buildReplayDaily(lateMarket,daily,1);
+    assert.equal(first.ma144[142],null);
+    assert.equal(first.ma144.at(-1),(143*144/2+150)/144);
+    assert.equal(next.ma144.at(-1),(143*144/2+160)/144);
 });
 
 
@@ -102,4 +109,68 @@ test('daily DKX and MADKX use the revealed OHLC and exclude the official close f
     assert.ok(Math.abs(first.madkx.at(-1)-((900+expectedFirst)/10))<1e-10);
     assert.ok(Math.abs(next.madkx.at(-1)-((900+expectedNext)/10))<1e-10);
     assert.deepEqual(first.dkx.slice(0,-1),next.dkx.slice(0,-1));
+});
+
+test('weekly replay includes only completed trading days and the revealed part of the current day',()=>{
+    const daily={dates:['2026-11-20','2026-11-23','2026-11-25','2026-11-26'],
+        ohlc:[[90,93,88,94],[100,110,95,113],[110,999,70,1000],[999,1000,1,1100]]};
+    const market={dates:['2026-11-20 21:00:00','2026-11-25 09:00:00','2026-11-25 10:00:00'],
+        ohlc:[[100,106,98,108],[110,113,108,118],[113,116,106,120]]};
+    const read=cursor=>buildReplayWeekly(buildReplayDaily(market,daily,cursor));
+    const monday=read(0), morning=read(1), next=read(2);
+    assert.deepEqual(monday.dates,['2026-11-20','2026-11-27']);
+    assert.deepEqual(monday.ohlc,[[90,93,88,94],[100,106,98,108]]);
+    assert.equal(monday.tradingDays,1);
+    assert.equal(morning.tradingDays,2);
+    assert.deepEqual(morning.ohlc.at(-1),[100,113,95,118]);
+    assert.deepEqual(next.ohlc.at(-1),[100,116,95,120]);
+    assert.equal(next.tradingDays,2);
+    assert.equal(next.weekStart,'2026-11-23');
+    assert.equal(next.weekEnd,'2026-11-27');
+    assert.deepEqual(read(0),monday);
+});
+
+test('weekly bars use a Friday label across the year boundary and indicators use weekly closes',()=>{
+    const dates=Array.from({length:145},(_,index)=>new Date(Date.UTC(2025,11,15+index*7)).toISOString().slice(0,10));
+    const result=buildReplayWeekly({dates,ohlc:dates.map((_,index)=>Array(4).fill(index+1)),estimated:false});
+    assert.deepEqual(result.dates.slice(1,4),['2025-12-26','2026-01-02','2026-01-09']);
+    assert.equal(result.ma20.at(-1),135.5);
+    assert.equal(result.ma55.at(-1),118);
+    assert.equal(result.ma144[142],null);
+    assert.equal(result.ma144[143],72.5);
+    assert.equal(result.ma144[144],73.5);
+    assert.equal(result.dkx[18],null);
+    assert.ok(Number.isFinite(result.madkx.at(-1)));
+    assert.ok(Number.isFinite(result.macd.at(-1)));
+    assert.equal(buildReplayWeekly(null),null);
+});
+
+test('weighted weeks align by the replay timestamp even when the two markets have different bar indices',()=>{
+    const daily={dates:['2026-11-20','2026-11-23','2026-11-24'],
+        ohlc:[[190,193,188,194],[200,210,195,213],[210,999,70,1000]]};
+    const weighted={dates:['2026-11-20 21:00:00','2026-11-24 09:00:00','2026-11-24 11:00:00'],
+        ohlc:[[200,206,198,208],[210,213,208,218],[213,216,206,220]]};
+    assert.deepEqual(buildWeightedReplayWeekly(daily,weighted,'2026-11-24 10:00:00').ohlc.at(-1),[200,213,195,218]);
+    assert.deepEqual(buildWeightedReplayWeekly(daily,weighted,'2026-11-24 11:00:00').ohlc.at(-1),[200,216,195,220]);
+
+    const waiting=buildWeightedReplayWeekly(daily,null,'2026-11-20 21:00:00');
+    assert.equal(waiting.weekEnd,'2026-11-27');
+    assert.equal(waiting.tradingDays,0);
+    assert.equal(waiting.currentBars,0);
+    const dailyOnly=buildWeightedReplayWeekly(daily,null,'2026-11-24 09:00:00');
+    assert.deepEqual(dailyOnly.ohlc.at(-1),[200,210,195,213]);
+    assert.equal(dailyOnly.tradingDays,1);
+    assert.equal(dailyOnly.currentBars,0);
+});
+
+test('Sina bar-end replay does not include a weighted bar starting at the same timestamp',()=>{
+    const daily={dates:['2026-11-20','2026-11-23'],ohlc:[[190,193,188,194],[200,999,70,1000]]};
+    const weighted={dates:['2026-11-23 09:00:00','2026-11-23 10:00:00'],
+        ohlc:[[200,206,198,208],[206,213,205,218]]};
+    const first=buildWeightedReplayWeekly(daily,weighted,'2026-11-23 10:00:00',true);
+    assert.deepEqual(first.ohlc.at(-1),[200,206,198,208]);
+    assert.equal(first.currentBars,1);
+    const next=buildWeightedReplayWeekly(daily,weighted,'2026-11-23 11:00:00',true);
+    assert.deepEqual(next.ohlc.at(-1),[200,213,198,218]);
+    assert.equal(next.currentBars,2);
 });

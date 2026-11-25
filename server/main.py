@@ -355,7 +355,8 @@ def _build_symbols(market_type):
 def get_symbols(market_type: str = 'futures'):
     if market_type not in ('futures', 'stock'):
         return {"error": "Invalid market_type"}
-    return MarketCache().resource(f'symbols:v1:{market_type}', lambda: _build_symbols(market_type),
+    cache_key = 'symbols:v2:futures' if market_type == 'futures' else 'symbols:v1:stock'
+    return MarketCache().resource(cache_key, lambda: _build_symbols(market_type),
                                    ttl=86400 if market_type == 'futures' else 21600)
 
 @app.get("/api/quote/latest")

@@ -17,6 +17,8 @@ class SimulatedMarketTests(unittest.TestCase):
         self.assertEqual(result['dates'][96],'2026-01-05 00:00:00')
         self.assertEqual(result['ma20'][96],self.frame.Close.iloc[77:97].mean())
         self.assertEqual(result['ma55'][96],self.frame.Close.iloc[42:97].mean())
+        self.assertEqual(result['ma144'][:143],[None]*143)
+        self.assertEqual(result['ma144'][143],self.frame.Close.iloc[:144].mean())
         self.assertEqual(result['multiplier'],60)
         self.assertTrue(fetch.call_args.kwargs['synthesize_60'])
         self.assertFalse(fetch.call_args.kwargs['cache_contract'])
@@ -32,13 +34,13 @@ class SimulatedMarketTests(unittest.TestCase):
 
     def test_indicator_values_do_not_depend_on_later_candles(self):
         changed=self.frame.copy()
-        changed.iloc[110:,changed.columns.get_loc('Close')]+=100
-        changed.iloc[110:,changed.columns.get_loc('High')]+=100
+        changed.iloc[150:,changed.columns.get_loc('Close')]+=100
+        changed.iloc[150:,changed.columns.get_loc('High')]+=100
         with patch('server.core.simulated_market.fetch_data',side_effect=[self.frame,changed]):
             first=load_replay_market('JM0','2026-01-05')
             second=load_replay_market('JM0','2026-01-05')
-        for name in ('ma20','ma55','dif','dea','macd'):
-            self.assertEqual(first[name][:110],second[name][:110])
+        for name in ('ma20','ma55','ma144','dif','dea','macd'):
+            self.assertEqual(first[name][:150],second[name][:150])
 
     def test_specific_contract_enforces_its_window_and_keeps_warmup(self):
         index = pd.date_range('2025-10-01', '2027-02-01', freq='h')
@@ -77,6 +79,7 @@ class SimulatedMarketTests(unittest.TestCase):
         self.assertEqual(fetch.call_args.kwargs['period'],'daily')
         self.assertEqual(fetch.call_args.kwargs['required_start_date'],'2026-08-01')
         self.assertEqual(fetch.call_args.kwargs['end_date'],'2026-12-23')
+        self.assertGreaterEqual(pd.Timestamp('2026-08-01')-pd.Timestamp(fetch.call_args.kwargs['start_date']),pd.Timedelta(weeks=55))
         self.assertLess(result['dates'][0],'2026-08-01')
         self.assertLessEqual(result['dates'][-1],'2026-12-23')
 
@@ -114,6 +117,8 @@ class SimulatedMarketTests(unittest.TestCase):
         with patch('server.core.simulated_market.fetch_data',return_value=daily) as fetch:
             load_replay_daily('JM0','2026-01-05',data_provider='gm',data_source='weighted')
             self.assertEqual(fetch.call_args.kwargs['data_source'],'weighted')
+            warmup = pd.Timestamp('2026-01-05') - pd.Timestamp(fetch.call_args.kwargs['start_date'])
+            self.assertGreater(warmup,pd.Timedelta(weeks=144))
         with self.assertRaisesRegex(ValueError,'不支持模拟加权'):
             load_replay_market('JM0','2026-01-05',data_provider='akshare',data_source='weighted')
         with self.assertRaisesRegex(ValueError,'不能使用加权'):
