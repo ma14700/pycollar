@@ -8,6 +8,7 @@ from .contract_backtest import contract_window
 from .gm_provider import DAILY_HISTORY_DAYS
 
 WEIGHTED_REPLAY_HISTORY_WEEKS = 156
+CONTRACT_DAILY_WARMUP_DAYS = 730
 
 
 def _replay_scope(symbol, start_date, data_provider, data_source):
@@ -107,9 +108,12 @@ def load_replay_daily(symbol, start_date=None, data_provider='tqsdk', data_sourc
     end_date = window['end_date'] if window else None
     fetch_start = None
     if data_provider == 'gm':
-        warmup = (pd.Timedelta(weeks=WEIGHTED_REPLAY_HISTORY_WEEKS) if data_source == 'weighted'
-                  else pd.Timedelta(days=DAILY_HISTORY_DAYS))
-        fetch_start = (start - warmup).strftime('%Y-%m-%d')
+        warmup_days = DAILY_HISTORY_DAYS
+        if data_source == 'weighted':
+            warmup_days = 7 * WEIGHTED_REPLAY_HISTORY_WEEKS
+        elif window:
+            warmup_days = CONTRACT_DAILY_WARMUP_DAYS
+        fetch_start = (start - pd.Timedelta(days=warmup_days)).strftime('%Y-%m-%d')
     if data_provider == 'akshare' and not window:
         df = fetch_futures_data(symbol, period='daily', data_source=data_source, strict=True)
     else:

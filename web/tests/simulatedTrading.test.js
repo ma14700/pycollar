@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {accountView,addPosition,applyStopLoss,closePosition,newAccount,openPosition,updatePositionStop} from '../src/utils/simulatedTrading.js';
+import {accountView,addPosition,applyStopLoss,closePosition,newAccount,openPosition,positionAtTime,unrealizedPnl,updatePositionStop} from '../src/utils/simulatedTrading.js';
 
 test('long position marks to market and nets both sides of fees',()=>{
     const a=openPosition(newAccount(10000),{direction:1,price:100,size:2,multiplier:10,marginRate:.1,fee:5,date:'a'});
@@ -110,4 +110,24 @@ test('stop lots are capped at the position size at trigger time',()=>{
     const filled=applyStopLoss(reduced,[108,102,101,110],{...terms,date:'gap'});
     assert.equal(filled.position,null);
     assert.deepEqual(filled.orders[0],{date:'gap',action:'平空',price:108,size:2,fee:0,pnl:-160,stopPrice:105});
+});
+
+test('review values reflect fills as of the viewed bar, including same-bar fills and stops',()=>{
+    const terms={multiplier:10,marginRate:.1,fee:5};
+    const opened=openPosition(newAccount(10000),{...terms,direction:1,price:100,size:2,date:'2026-11-26 09:00:00'});
+    const added=addPosition(opened,{...terms,price:110,size:2,date:'2026-11-26 10:00:00'});
+    const reduced=closePosition(added,{...terms,price:110,size:1,date:'2026-11-26 10:00:00'});
+    const armed=updatePositionStop(reduced,95,110);
+    const stopped=applyStopLoss(armed,[94,100,90,100],{...terms,date:'2026-11-26 11:00:00'});
+    const latest=openPosition(stopped,{...terms,direction:-1,price:115,size:1,date:'2026-11-26 13:30:00'});
+    const {orders}=latest;
+    assert.equal(positionAtTime(orders,'2026-11-25 22:00:00'),null);
+    assert.deepEqual(positionAtTime(orders,'2026-11-26 09:00:00'),{direction:1,price:100,size:2});
+    const earlier=positionAtTime(orders,'2026-11-26 10:00:00');
+    assert.deepEqual(earlier,{direction:1,price:105,size:3});
+    assert.equal(unrealizedPnl(earlier,110,terms.multiplier),150);
+    assert.equal(positionAtTime(orders,'2026-11-26 11:00:00'),null);
+    assert.equal(unrealizedPnl(positionAtTime(orders,'2026-11-26 14:30:00'),120,terms.multiplier),-50);
+    assert.equal(latest.position.direction,-1);
+    assert.equal(orders.length,5);
 });

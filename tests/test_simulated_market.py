@@ -79,7 +79,7 @@ class SimulatedMarketTests(unittest.TestCase):
         self.assertEqual(fetch.call_args.kwargs['period'],'daily')
         self.assertEqual(fetch.call_args.kwargs['required_start_date'],'2026-08-01')
         self.assertEqual(fetch.call_args.kwargs['end_date'],'2026-12-23')
-        self.assertGreaterEqual(pd.Timestamp('2026-08-01')-pd.Timestamp(fetch.call_args.kwargs['start_date']),pd.Timedelta(weeks=55))
+        self.assertEqual(fetch.call_args.kwargs['start_date'],'2024-08-01')
         self.assertLess(result['dates'][0],'2026-08-01')
         self.assertLessEqual(result['dates'][-1],'2026-12-23')
 

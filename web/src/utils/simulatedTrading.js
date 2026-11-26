@@ -1,12 +1,44 @@
 // Manual replay accounting; prices and capital are fictitious, never broker orders.
 export const MAX_POSITION_LOTS = 1000000;
 
+export function unrealizedPnl(position, price, multiplier) {
+    return position ? (price - position.price) * position.direction * position.size * multiplier : 0;
+}
+
 export function accountView(account, price, multiplier, marginRate) {
     const position = account.position;
-    const unrealized = position ? (price - position.price) * position.direction * position.size * multiplier : 0;
+    const unrealized = unrealizedPnl(position,price,multiplier);
     const equity = account.balance + unrealized;
     const margin = position ? price * position.size * multiplier * marginRate : 0;
     return {unrealized,equity,margin,available:equity-margin};
+}
+
+function averageEntryPrice(position, price, size) {
+    return position.price + (price - position.price) * (size / (position.size + size));
+}
+
+export function positionAtTime(orders, time) {
+    let position = null;
+    // The ledger stores the most recent fill first, including fills on the same bar.
+    for (let index=orders.length-1;index>=0;index--) {
+        const {date,action,price,size}=orders[index];
+        if (date>time) break;
+        switch (action[0]) {
+            case '开':
+                position={direction:action==='开多'?1:-1,price,size};
+                break;
+            case '加':
+                position={...position,price:averageEntryPrice(position,price,size),size:position.size+size};
+                break;
+            case '减':
+                position={...position,size:position.size-size};
+                break;
+            case '平':
+                position=null;
+                break;
+        }
+    }
+    return position;
 }
 export function openPosition(account, {direction,price,size,multiplier,marginRate,fee,date}) {
     if (account.position) throw new Error('请先平掉当前持仓');
@@ -39,7 +71,7 @@ function increasePosition(account, order) {
     if (accountView(account, price, multiplier, marginRate).available < required) {
         throw new Error('可用资金不足以支付保证金和手续费');
     }
-    const averagePrice = previous ? previous.price + (price - previous.price) * (size / totalSize) : price;
+    const averagePrice = previous ? averageEntryPrice(previous,price,size) : price;
     const position = {
         ...previous, direction, price:averagePrice, size:totalSize, date:previous?.date ?? date,
         entryFee:(previous?.entryFee ?? 0) + commission,

@@ -27,9 +27,14 @@ function tradingDayInfo(timestamp, dailyDates) {
 export function replayTradingDay(timestamp, dailyDates) {
     return tradingDayInfo(timestamp,dailyDates).day;
 }
-export function movingAverage(bars, period) {
+export function movingAverage(bars, period, minBars=period) {
     let sum=0;
-    return bars.map((bar,index)=>{sum+=bar[1];if(index>=period)sum-=bars[index-period][1];return index+1>=period?sum/period:null;});
+    return bars.map((bar,index)=>{
+        sum+=bar[1];
+        if (index>=period) sum-=bars[index-period][1];
+        const count=Math.min(index+1,period);
+        return count>=minBars ? sum/count : null;
+    });
 }
 // Match the 12/26/9 EMA convention used by the 60-minute replay backend.
 function exponentialAverage(values, period) {
@@ -51,8 +56,8 @@ function calculateMacd(bars) {
     return {dif,dea,macd};
 }
 
-function replayIndicators(bars) {
-    return {ma20:movingAverage(bars,20),ma55:movingAverage(bars,55),ma144:movingAverage(bars,144),
+function replayIndicators(bars,ma144MinBars=144) {
+    return {ma20:movingAverage(bars,20),ma55:movingAverage(bars,55),ma144:movingAverage(bars,144,ma144MinBars),
         ...calculateMacd(bars),...calculateDkx(bars)};
 }
 
@@ -76,7 +81,7 @@ export function buildReplayDaily(market,daily,cursor) {
     const timestamp=market?.dates[cursor];
     if (!daily || !timestamp) return null;
     const visible=visibleDailyCandles(market,daily,timestamp,cursor);
-    return {...visible,...replayIndicators(visible.ohlc)};
+    return {...visible,...replayIndicators(visible.ohlc,1)};
 }
 
 function replayWeekEnd(day) {

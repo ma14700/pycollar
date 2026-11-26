@@ -18,3 +18,41 @@
 @media(max-width:1000px){.sim-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.sim-hero>span{display:none}}@media(max-width:600px){.sim-market{padding:14px}.sim-hero{padding:22px}.sim-stats strong{font-size:19px}.sim-start{justify-content:flex-start}.sim-chart .ant-card-body{padding:12px}}
 
 .sim-side-stack{display:flex;flex-direction:column;gap:16px}.sim-sync-chart .ant-card-body{padding:14px 12px}.sim-sync-caption{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;color:#7e91a9;font-size:11px}.sim-sync-caption strong{color:#45617d;font-size:12px}.sim-sync-note{font-size:11px;line-height:1.5;color:#93a0b1}.sim-sync-placeholder{height:310px;display:grid;place-items:center;color:#98a6b6}
+.sim-sync-averages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:8px 0}
+.sim-sync-averages button{display:grid;gap:3px;min-width:0;padding:5px 6px;border:1px solid var(--border-subtle);border-radius:6px;background:var(--bg-surface-2);text-align:left;color:var(--text-primary);cursor:pointer}
+.sim-sync-averages button:hover{border-color:var(--border-accent)}
+.sim-sync-averages button[aria-pressed=false]{background:var(--bg-surface);color:var(--text-muted)}
+.sim-sync-averages button[aria-pressed=false] i{opacity:.4}
+.sim-sync-averages button:disabled{border-color:var(--border-subtle);color:var(--text-muted);cursor:default}
+.sim-sync-averages button:disabled i{opacity:.55}
+.sim-sync-averages button span{display:flex;align-items:center;gap:4px;font-size:10px;font-weight:600;white-space:nowrap}
+.sim-sync-averages button i{flex:none;width:7px;height:7px;border-radius:50%}
+.sim-sync-averages button strong{font-size:12px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.sim-sync-warmup{margin:-2px 0 8px;color:var(--text-secondary);font-size:11px;line-height:1.5}
+
+.sim-entry-ledger {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-subtle);
+    font-variant-numeric: tabular-nums;
+}
+.sim-entry-heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+.sim-entry-heading h3 { margin: 0; color: var(--text-primary); font-size: 14px; }
+.sim-entry-heading .ant-typography { font-size: 12px; }
+.sim-entry-price { color: var(--text-primary); white-space: nowrap; }
+.sim-entry-ledger .ant-tag { margin-inline-end: 0; }
+.sim-entry-ledger .ant-table.ant-table-small .ant-table-cell { padding-inline: 6px; }
+.sim-entry-ledger .ant-table-pagination { margin-bottom: 0; }
+.sim-entry-empty {
+    padding: 12px;
+    border-radius: 8px;
+    background: var(--bg-surface-2);
+    color: var(--text-secondary);
+    font-size: 12px;
+}

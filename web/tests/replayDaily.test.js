@@ -23,6 +23,8 @@ test('daily candle evolves only from revealed 60-minute bars and hides future da
     assert.equal(third.estimated,false);
     assert.ok(!third.ohlc.flat().includes(999));
     assert.ok(!third.ohlc.flat().includes(190));
+    assert.deepEqual(first.ma144,[82,92]);
+    assert.deepEqual(third.ma144,[82,91.5]);
 });
 
 test('partial daily moving averages use preceding daily closes and current close',()=>{
@@ -32,13 +34,15 @@ test('partial daily moving averages use preceding daily closes and current close
     const result=buildReplayDaily(market,daily,0);
     assert.equal(result.ma20.at(-1),(Array.from({length:19},(_,i)=>37+i).reduce((a,b)=>a+b,0)+100)/20);
     assert.equal(result.ma55.at(-1),(Array.from({length:54},(_,i)=>2+i).reduce((a,b)=>a+b,0)+100)/55);
-    assert.equal(result.ma144.at(-1),null);
+    assert.equal(result.ma144.at(-1),(55*56/2+100)/56);
     const lateDay=dates[143];
-    const lateMarket={dates:[`${lateDay} 09:00:00`,`${lateDay} 10:00:00`],ohlc:[[150,150,150,150],[151,160,151,160]]};
+    const lateMarket={dates:[`${lateDay} 09:00:00`,`${lateDay} 10:00:00`,`${dates[144]} 09:00:00`],
+        ohlc:[[150,150,150,150],[151,160,151,160],[170,170,170,170]]};
     const first=buildReplayDaily(lateMarket,daily,0), next=buildReplayDaily(lateMarket,daily,1);
-    assert.equal(first.ma144[142],null);
+    assert.equal(first.ma144[142],72);
     assert.equal(first.ma144.at(-1),(143*144/2+150)/144);
     assert.equal(next.ma144.at(-1),(143*144/2+160)/144);
+    assert.equal(buildReplayDaily(lateMarket,daily,2).ma144.at(-1),(144*145/2-1+170)/144);
 });
 
 
