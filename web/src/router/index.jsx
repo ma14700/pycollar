@@ -12,6 +12,7 @@ import SimulatedMarketPage from '../pages/SimulatedMarket';
 import SimulationHistoryPage, { SimulationHistoryDetailPage } from '../pages/SimulationHistory';
 import RecentNewsPage from '../pages/RecentNews';
 import SymbolScanPage from '../pages/SymbolScan';
+import AGradeBacktestPage from '../pages/AGradeBacktest';
 
 const router = createBrowserRouter([
   {
@@ -33,6 +34,10 @@ const router = createBrowserRouter([
       {
         path: 'symbol-scan',
         element: <SymbolScanPage />,
+      },
+      {
+        path: 'a-grade-backtest',
+        element: <AGradeBacktestPage />,
       },
       {
         path: 'editor',

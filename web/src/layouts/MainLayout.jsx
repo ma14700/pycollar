@@ -18,6 +18,7 @@ import {
   ScanOutlined,
   SlidersOutlined,
   SunOutlined,
+  TrophyOutlined,
 } from '@ant-design/icons';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useBacktest } from '../context/BacktestContext';
@@ -30,6 +31,7 @@ const ROUTE_META = {
   '/backtest': { key: '/backtest', label: '策略回测' },
   '/tomorrow-strategy': { key: '/tomorrow-strategy', label: '明日策略' },
   '/symbol-scan': { key: '/symbol-scan', label: '品种扫描' },
+  '/a-grade-backtest': { key: '/a-grade-backtest', label: 'A级单K线回测' },
   '/simulated-market': { key: '/simulated-market', label: '模拟交易盘面' },
   '/simulation-history': { key: '/simulation-history', label: '模拟记录' },
   '/history': { key: '/history', label: '回测记录' },
@@ -59,6 +61,7 @@ const MainLayout = () => {
       label: collapsed ? '' : '量化投研',
       children: [
         { key: '/backtest', icon: <SlidersOutlined />, label: '策略回测' },
+        { key: '/a-grade-backtest', icon: <TrophyOutlined />, label: 'A级单K线回测' },
         { key: '/tomorrow-strategy', icon: <BulbOutlined />, label: '明日策略' },
         { key: '/symbol-scan', icon: <ScanOutlined />, label: '品种扫描' },
       ],
