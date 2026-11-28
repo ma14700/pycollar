@@ -16,6 +16,34 @@ NIGHT_1AM = {"CU", "AL", "ZN", "PB", "NI", "SN", "SS", "AO", "BC"}
 NIGHT_230AM = {"AU", "AG", "SC"}
 
 
+def trading_hour_windows(first, last, symbol, market_type='futures'):
+    """Yield each hour and its trading intervals in Beijing time."""
+    if market_type not in ('stock', 'futures'):
+        raise ValueError('当前市场不支持合成60分钟线')
+    product_match = re.match(r'^([A-Za-z]+)', symbol)
+    product = product_match.group(1).upper() if product_match else ''
+    financial = market_type == 'stock' or product in FINANCIAL or product in BONDS
+    schedule = list(STOCK_DAY if financial else COMMODITY_DAY)
+    if product in BONDS and market_type == 'futures':
+        schedule.append(('15:00', '15:15', [('15:00', '15:15')]))
+
+    def at(day, value):
+        hour, minute = map(int, value.split(':'))
+        return day + pd.Timedelta(hours=hour, minutes=minute)
+
+    for day in pd.date_range(first.normalize() - pd.Timedelta(days=1), last.normalize(), freq='D'):
+        for start, end, sections in schedule:
+            yield at(day, start), at(day, end), [(at(day, a), at(day, b)) for a, b in sections]
+        if market_type == 'futures' and not financial:
+            end_hour = 26.5 if product in NIGHT_230AM else 25 if product in NIGHT_1AM else 23
+            cursor = day + pd.Timedelta(hours=21)
+            night_end = day + pd.Timedelta(hours=end_hour)
+            while cursor < night_end:
+                end = min(cursor + pd.Timedelta(hours=1), night_end)
+                yield cursor, end, [(cursor, end)]
+                cursor = end
+
+
 def synthesize_hour(frame, symbol, market_type='futures', provider='tqsdk', now=None):
     if frame is None or frame.empty:
         raise ValueError('合成60分钟线缺少5分钟行情')
@@ -39,20 +67,9 @@ def synthesize_hour(frame, symbol, market_type='futures', provider='tqsdk', now=
         df[col] = pd.to_numeric(df[col], errors='coerce')
     if not np.isfinite(df[columns].to_numpy()).all():
         raise ValueError('5分钟行情含无效数值，无法合成')
-    if market_type not in ('stock', 'futures'):
-        raise ValueError('当前市场不支持合成60分钟线')
-    product_match = re.match(r'^([A-Za-z]+)', symbol)
-    product = product_match.group(1).upper() if product_match else ''
-    financial = market_type == 'stock' or product in FINANCIAL or product in BONDS
-    schedule = list(STOCK_DAY if financial else COMMODITY_DAY)
-    if product in BONDS and market_type == 'futures':
-        schedule.append(('15:00','15:15',[('15:00','15:15')]))
     now = pd.Timestamp.now(tz='Asia/Shanghai').tz_localize(None) if now is None else pd.Timestamp(now)
     if now.tzinfo is not None:
         now = now.tz_convert('Asia/Shanghai').tz_localize(None)
-    def at(day, value):
-        hour, minute = map(int, value.split(':'))
-        return day + pd.Timedelta(hours=hour, minutes=minute)
     records, skipped = [], 0
     def emit(start, end, sections):
         nonlocal skipped
@@ -68,18 +85,8 @@ def synthesize_hour(frame, symbol, market_type='futures', provider='tqsdk', now=
         part = df.loc[wanted]
         records.append((start, float(part.Open.iloc[0]), float(part.High.max()), float(part.Low.min()),
                         float(part.Close.iloc[-1]), float(part.Volume.sum()), float(part.OpenInterest.iloc[-1])))
-    days = pd.date_range(df.index.min().normalize() - pd.Timedelta(days=1), df.index.max().normalize(), freq='D')
-    for day in days:
-        for start, end, sections in schedule:
-            emit(at(day,start), at(day,end), [(at(day,a),at(day,b)) for a,b in sections])
-        if market_type == 'futures' and not financial:
-            end_hour = 26.5 if product in NIGHT_230AM else 25 if product in NIGHT_1AM else 23
-            cursor = day + pd.Timedelta(hours=21)
-            night_end = day + pd.Timedelta(hours=end_hour)
-            while cursor < night_end:
-                end = min(cursor + pd.Timedelta(hours=1), night_end)
-                emit(cursor,end,[(cursor,end)])
-                cursor = end
+    for start, end, sections in trading_hour_windows(df.index.min(), df.index.max(), symbol, market_type):
+        emit(start, end, sections)
     if not records:
         raise ValueError('5分钟行情不足以合成完整的60分钟K线')
     result = pd.DataFrame(records,columns=['datetime',*columns]).set_index('datetime').sort_index()

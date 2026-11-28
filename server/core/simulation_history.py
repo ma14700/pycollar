@@ -30,6 +30,7 @@ def summarize(row, detail=False):
     avg_loss = sum(losses)/len(losses) if losses else None
     result = {'id':row.id, 'created_at':row.created_at.isoformat()+'Z', 'updated_at':row.updated_at.isoformat()+'Z',
               'symbol':data['symbol'], 'data_provider':data['data_provider'], 'data_source':data.get('data_source','main'), 'start_date':data['start_date'],
+              'period':data.get('period', '60'),
               'current_time':data['current_time'], 'initial_cash':data['initial_cash'], 'equity':equity,
               'realized_net':data['balance']-data['initial_cash'], 'unrealized':unrealized, 'net_profit':net,
               'return_pct':net/data['initial_cash']*100, 'closed_trades':len(closed), 'wins':len(profits),

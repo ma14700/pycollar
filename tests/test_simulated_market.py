@@ -132,3 +132,33 @@ class SimulatedMarketTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'模拟具体合约请使用'):
                 load_replay_daily('JM2701','2026-09-01','akshare')
             fetch.assert_not_called()
+
+    def test_five_minute_replay_keeps_contract_scope_and_groups_trading_sessions(self):
+        day = '2026-08-24'
+        index = pd.to_datetime([f'{day} {time}' for time in ('10:10','10:15','10:30','11:10','11:15','11:25','13:30','14:10','14:15')])
+        frame = self.frame.iloc[:len(index)].set_axis(index)
+        with patch('server.core.simulated_market.fetch_data',return_value=frame) as fetch:
+            result=load_replay_market('JM2701',day,synthesize_60=True,data_provider='gm',period='5')
+        self.assertEqual(fetch.call_args.kwargs['period'],'5')
+        self.assertEqual(fetch.call_args.kwargs['required_start_date'],day)
+        self.assertEqual(fetch.call_args.kwargs['end_date'],'2026-12-23')
+        self.assertFalse(fetch.call_args.kwargs['synthesize_60'])
+        self.assertEqual(result['data_info']['period'],'5')
+        self.assertEqual(result['hour_slots'],[
+            {'date':f'{day} 10:00:00','ranges':[[0,1],[2,4]]},
+            {'date':f'{day} 11:15:00','ranges':[[4,6],[6,8]]},
+            {'date':f'{day} 14:15:00','ranges':[[8,9]]},
+        ])
+
+    def test_five_minute_sina_bar_ending_on_hour_boundary_belongs_to_prior_slot(self):
+        day = '2026-08-24'
+        index = pd.to_datetime([f'{day} 09:55', f'{day} 10:00', f'{day} 10:05'])
+        frame = self.frame.iloc[:len(index)].set_axis(index)
+        with patch('server.core.simulated_market.fetch_futures_data',return_value=frame) as fetch:
+            result=load_replay_market('JM0',day,data_provider='akshare',period='5')
+        self.assertEqual(fetch.call_args.kwargs['period'],'5')
+        self.assertTrue(fetch.call_args.kwargs['strict'])
+        self.assertEqual(result['hour_slots'],[
+            {'date':f'{day} 09:00:00','ranges':[[0,2]]},
+            {'date':f'{day} 10:00:00','ranges':[[2,3]]},
+        ])

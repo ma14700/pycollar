@@ -1,7 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildReplayDaily,buildReplayWeekly,buildWeightedReplayWeekly,replayTradingDay} from '../src/utils/replayDaily.js';
+import {buildReplayDaily,buildReplayHourly,buildReplayWeekly,buildWeightedReplayWeekly,candleRange,replayRangeAverage,replayTradingDay} from '../src/utils/replayDaily.js';
 import {calculateDkx} from '../src/utils/dkx.js';
+
+test('QK uses up to 50 candle ranges through the current replay bar',()=>{
+    const bars=Array.from({length:60},(_,index)=>[100,100,100,101+index]);
+    assert.deepEqual(replayRangeAverage(bars,55),{points:31.5,count:50});
+    assert.deepEqual(replayRangeAverage(bars,56),{points:32.5,count:50});
+    assert.deepEqual(replayRangeAverage(bars,2),{points:2,count:3});
+    assert.deepEqual(replayRangeAverage(undefined,0),{points:null,count:0});
+    assert.equal(candleRange([100,101,95,105.5]),10.5);
+});
+
+test('hourly replay aggregates only revealed five-minute bars, including both sides of a break',()=>{
+    const market={ohlc:[[100,102,98,104],[102,105,101,107],[1,2,1,1000],[105,108,97,110],[108,113,108,120],[100,999,90,1000]],
+        hour_slots:[{date:'2026-11-20 09:00:00',ranges:[[0,1]]},
+            {date:'2026-11-20 11:15:00',ranges:[[1,2],[3,5]]},
+            {date:'2026-11-20 14:15:00',ranges:[[5,6]]}]};
+    const first=buildReplayHourly(market,1);
+    assert.deepEqual(first.ohlc,[[100,102,98,104],[102,105,101,107]]);
+    const afterBreak=buildReplayHourly(market,4);
+    assert.deepEqual(afterBreak.dates,['2026-11-20 09:00:00','2026-11-20 11:15:00']);
+    assert.deepEqual(afterBreak.ohlc.at(-1),[102,113,97,120]);
+    assert.equal(afterBreak.currentBars,3);
+    assert.deepEqual(buildReplayHourly(market,1),first);
+    assert.equal(buildReplayHourly(market,5).ohlc.at(-1)[1],999);
+});
 
 test('night session advances to next trading date across weekends and holidays',()=>{
     const days=['2026-09-30','2026-10-09','2026-10-12'];

@@ -6,6 +6,7 @@ import {
   CodeOutlined,
   ExclamationCircleOutlined,
   FileTextOutlined,
+  FormOutlined,
   FundOutlined,
   FundViewOutlined,
   HistoryOutlined,
@@ -36,6 +37,7 @@ const ROUTE_META = {
   '/simulation-history': { key: '/simulation-history', label: '模拟记录' },
   '/history': { key: '/history', label: '回测记录' },
   '/logs': { key: '/logs', label: '交易日志' },
+  '/backtest-notes': { key: '/backtest-notes', label: '回测心得' },
   '/candle-compare': { key: '/candle-compare', label: 'K线对比' },
   '/candle-assist': { key: '/candle-assist', label: 'K线辅助' },
   '/recent-news': { key: '/recent-news', label: '近期消息' },
@@ -80,6 +82,7 @@ const MainLayout = () => {
       children: [
         { key: '/history', icon: <HistoryOutlined />, label: '回测记录' },
         { key: '/logs', icon: <FileTextOutlined />, label: '交易日志' },
+        { key: '/backtest-notes', icon: <FormOutlined />, label: '回测心得' },
       ],
     },
     {

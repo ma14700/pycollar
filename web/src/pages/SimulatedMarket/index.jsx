@@ -1,6 +1,6 @@
 import React, {useCallback, useEffect, useId, useMemo, useRef, useState} from 'react';
 import {Alert, Button, Card, Col, DatePicker, Empty, Form, InputNumber, message, Popover, Row, Select, Space, Table, Tag, Typography} from 'antd';
-import {CloseOutlined, PlayCircleOutlined, PauseCircleOutlined, StepBackwardOutlined, StepForwardOutlined, ReloadOutlined, FundViewOutlined, SaveOutlined} from '@ant-design/icons';
+import {CloseOutlined, PlayCircleOutlined, PauseCircleOutlined, StepBackwardOutlined, StepForwardOutlined, ReloadOutlined, FundViewOutlined, SaveOutlined, FormOutlined} from '@ant-design/icons';
 import {Link} from 'react-router-dom';
 import ReactECharts from 'echarts-for-react';
 import dayjs from 'dayjs';
@@ -11,12 +11,15 @@ import ContractMonthLabel from '../../components/ContractMonthLabel';
 import {useBacktest} from '../../context/BacktestContext';
 import {contractWindow, filterContractMonthOptions} from '../../utils/contractBacktest';
 import {accountView, addPosition, applyStopLoss, closePosition, MAX_POSITION_LOTS, newAccount, openPosition, positionAtTime, simulationActionLabel, unrealizedPnl, updatePositionStop} from '../../utils/simulatedTrading';
-import {buildReplayDaily,buildWeightedReplayWeekly,movingAverage} from '../../utils/replayDaily';
+import {buildReplayDaily,buildReplayHourly,buildWeightedReplayWeekly,candleRange,movingAverage,replayRangeAverage} from '../../utils/replayDaily';
 import {calculateDkx} from '../../utils/dkx';
 import {replayRequestSelection} from '../../utils/replaySettings';
+import {ReplayNoteDrawer} from '../BacktestNotes/ReplayNote';
 import './SimulatedMarket.css';
 
 const money = value => Number.isFinite(value) ? value.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2}) : '—';
+const pointText = new Intl.NumberFormat('zh-CN',{maximumFractionDigits:8}).format;
+const qkText = new Intl.NumberFormat('zh-CN',{maximumFractionDigits:6}).format;
 const color = value => value > 0 ? '#dc4b58' : value < 0 ? '#16a287' : '#42566f';
 const focusQuickOrder = node => node?.focus({preventScroll:true});
 
@@ -169,6 +172,21 @@ function replayAverageSeries({name,color},data,width,showFirstSample=false) {
         symbol:'circle',symbolSize:5,lineStyle:{width,color},itemStyle:{color}};
 }
 
+function replayCandleTooltip(dates,ohlc) {
+    return {trigger:'axis',axisPointer:{type:'cross'},confine:true,formatter(items){
+        if (!Array.isArray(items)) return items?.name || '';
+        const index=items[0]?.dataIndex;
+        const bar=ohlc[index];
+        if (!bar) return '';
+        const [open,close,low,high]=bar;
+        const indicators=items.filter(item=>item.seriesType!=='candlestick' && Number.isFinite(item.value))
+            .map(item=>`${item.marker} ${item.seriesName}：${pointText(item.value)}`);
+        return [dates[index],`开盘：${pointText(open)}　收盘：${pointText(close)}`,
+            `最高：${pointText(high)}　最低：${pointText(low)}`,
+            `<strong>振幅：${pointText(candleRange(bar))} 点</strong>`,...indicators].join('<br/>');
+    }};
+}
+
 const chartOption = (data, cursor, orders, stopPrice, dkx, ma144, legend) => {
     const end=cursor+1, dates=data.dates.slice(0,end), ohlc=data.ohlc.slice(0,end);
     const averages={ma20:data.ma20,ma55:data.ma55,ma144};
@@ -179,8 +197,8 @@ const chartOption = (data, cursor, orders, stopPrice, dkx, ma144, legend) => {
     const stopLine=stopPrice==null?undefined:{silent:true,symbol:'none',data:[{yAxis:stopPrice}],
         lineStyle:{type:'dashed',color:'#b45309'},label:{position:'insideEndTop',formatter:'止损 {c}'}};
     return {animation:false,backgroundColor:'transparent',legend:replayLegend('K线',legend,{top:4,textStyle:{color:'#62738b'}}),
-        tooltip:{trigger:'axis',axisPointer:{type:'cross'}},axisPointer:{link:[{xAxisIndex:'all'}]},
-        grid:[{left:62,right:26,top:45,height:'57%'},{left:62,right:26,top:'72%',height:'16%'}],
+        tooltip:replayCandleTooltip(dates,ohlc),axisPointer:{link:[{xAxisIndex:'all'}]},
+        grid:[{left:62,right:26,top:45,height:'66%'},{left:62,right:26,top:'76%',height:'12%'}],
         xAxis:[{type:'category',data:dates,scale:true,axisLabel:{show:false},axisLine:{lineStyle:{color:'#d5dfed'}}},
                {type:'category',gridIndex:1,data:dates,scale:true,axisLabel:{hideOverlap:true,formatter:value=>value.slice(5,16)},axisLine:{lineStyle:{color:'#d5dfed'}}}],
         yAxis:[{scale:true,splitLine:{lineStyle:{color:'#edf1f7'}}},{gridIndex:1,scale:true,splitNumber:2,splitLine:{lineStyle:{color:'#edf1f7'}}}],
@@ -194,12 +212,12 @@ const chartOption = (data, cursor, orders, stopPrice, dkx, ma144, legend) => {
 };
 
 
-function synchronizedChartOption(data,candleName,legend,weekly) {
+function synchronizedChartOption(data,candleName,legend,daily) {
     const end=data.dates.length, start=Math.max(0,end-45);
     const selection={...legend,[dailyMa144WarmupName]:legend.MA144!==false};
     const averages=replayAverages.flatMap(average=>{
         const values=data[average.key];
-        if (weekly || average.key!=='ma144') return [replayAverageSeries(average,values,1.5,true)];
+        if (!daily || average.key!=='ma144') return [replayAverageSeries(average,values,1.5,true)];
         const firstComplete=average.period-1;
         // Share the first full-window value so the dashed and solid segments meet.
         const partial=values.map((value,index)=>index<=firstComplete?value:null);
@@ -211,10 +229,10 @@ function synchronizedChartOption(data,candleName,legend,weekly) {
     return {animation:false,legend:replayLegend(candleName,selection,{
         data:[candleName,'DKX','DIF','DEA','MACD'],top:0,textStyle:{fontSize:10,color:'#72839b'},
     }),
-        tooltip:{trigger:'axis',axisPointer:{type:'cross'}},axisPointer:{link:[{xAxisIndex:'all'}]},
+        tooltip:replayCandleTooltip(data.dates,data.ohlc),axisPointer:{link:[{xAxisIndex:'all'}]},
         grid:[{left:44,right:14,top:35,height:'52%'},{left:44,right:14,top:'70%',height:'19%'}],
         xAxis:[{type:'category',data:data.dates,axisLabel:{show:false},axisLine:{lineStyle:{color:'#d9e2ee'}}},
-            {type:'category',gridIndex:1,data:data.dates,axisLabel:{hideOverlap:true,fontSize:9,formatter:value=>value.slice(5)},axisLine:{lineStyle:{color:'#d9e2ee'}}}],
+            {type:'category',gridIndex:1,data:data.dates,axisLabel:{hideOverlap:true,fontSize:9,formatter:value=>value.slice(5,16)},axisLine:{lineStyle:{color:'#d9e2ee'}}}],
         yAxis:[{scale:true,axisLabel:{fontSize:9},splitLine:{lineStyle:{color:'#edf1f7'}}},
             {gridIndex:1,scale:true,splitNumber:2,axisLabel:{fontSize:9},splitLine:{lineStyle:{color:'#edf1f7'}}}],
         dataZoom:[{type:'inside',xAxisIndex:[0,1],startValue:start,endValue:end-1}],
@@ -226,28 +244,37 @@ function synchronizedChartOption(data,candleName,legend,weekly) {
             {name:'DEA',type:'line',xAxisIndex:1,yAxisIndex:1,data:data.dea,showSymbol:false,lineStyle:{width:1,color:'#6c86df'},itemStyle:{color:'#6c86df'}}]};
 }
 
-function SynchronizedCandleCard({data,weekly=false,loading,error,onRetry,referenceProvider,intradayLoading,intradayError}) {
+const synchronizedLabels={
+    hourly:['60分钟线','60分K','5分钟合成'],
+    daily:['日线','日K','日线'],
+    weekly:['周线','周K','加权周线'],
+};
+
+function SynchronizedCandleCard({data,period='daily',sourceMinutes='60',loading,error,onRetry,referenceProvider,intradayLoading,intradayError}) {
     const [legend,setLegend]=useState(defaultReplayLegend);
-    const period=weekly?'周线':'日线';
-    const candleName=weekly?'周K':'日K';
-    const option=useMemo(()=>data ? synchronizedChartOption(data,candleName,legend,weekly) : null,[data,candleName,legend,weekly]);
+    const weekly=period==='weekly', daily=period==='daily';
+    const [periodLabel,candleName,badge]=synchronizedLabels[period];
+    const option=useMemo(()=>data ? synchronizedChartOption(data,candleName,legend,daily) : null,[data,candleName,legend,daily]);
     const chartEvents=useMemo(()=>({legendselectchanged:event=>setLegend(current=>({...current,...event.selected}))}),[]);
     const latestAverages=data ? replayAverages.map(average=>({...average,value:data[average.key].at(-1)})) : [];
     const needsWarmup=latestAverages.some(average=>average.value==null);
-    const dailyMa144Warming=!weekly && data && data.dates.length<144 && legend.MA144!==false;
+    const dailyMa144Warming=daily && data && data.dates.length<144 && legend.MA144!==false;
     const retryLabel=weekly?'重新加载加权行情':'重新加载日线';
     const progress=weekly ? (data?.tradingDays ? `进行中 · 已计入 ${data.tradingDays} 个交易日` : '本周暂无已完成行情')
-        : `进行中 · 已计入 ${data?.currentBars} 根60分钟线`;
-    return <Card className={`sim-card sim-sync-chart ${weekly?'sim-weekly':'sim-daily'}`} title={`同步${period}`} extra={<Tag color="blue">{weekly?'加权周线':period}</Tag>}>
-        {loading ? <div className="sim-sync-placeholder">正在加载{period}…</div>
-            : error ? <Alert type="warning" showIcon message={`${period}暂不可用`}
+        : `已计入 ${data?.currentBars} 根${sourceMinutes}分钟线`;
+    const note=weekly ? `使用${referenceProvider==='gm'?'掘金':'天勤'}加权行情，随回放更新。`
+        : daily ? `当日日线由已回放的${sourceMinutes}分钟线合成，夜盘归入对应交易日。`
+        : '由已回放的5分钟线按交易时段合成。';
+    return <Card className={`sim-card sim-sync-chart sim-${period}`} title={`同步${periodLabel}`} extra={<Tag color="blue">{badge}</Tag>}>
+        {loading ? <div className="sim-sync-placeholder">正在加载{periodLabel}…</div>
+            : error ? <Alert type="warning" showIcon message={`${periodLabel}暂不可用`}
                 description={<><div>{error}</div><Button type="link" size="small" onClick={onRetry}>{retryLabel}</Button></>}/>
             : data ? <>
                 <div className="sim-sync-caption">
-                    <strong>{weekly?`${data.weekStart} ～ ${data.weekEnd}`:data.day}{data.estimated?'（暂估）':''}</strong>
+                    <strong>{weekly?`${data.weekStart} ～ ${data.weekEnd}`:daily?data.day:data.dates.at(-1)?.slice(0,16)}{data.estimated?'（暂估）':''}</strong>
                     <span>{progress}</span>
                 </div>
-                <div className="sim-sync-averages" role="group" aria-label={`${period}均线`}>
+                <div className="sim-sync-averages" role="group" aria-label={`${periodLabel}均线`}>
                     {latestAverages.map(({name,period,color,value})=>{
                         const visible=legend[name]!==false;
                         const label=value==null ? `${data.dates.length}/${period} 根` : visible ? money(value) : '已隐藏';
@@ -260,18 +287,18 @@ function SynchronizedCandleCard({data,weekly=false,loading,error,onRetry,referen
                 </div>
                 {needsWarmup && <div className="sim-sync-warmup">
                     历史根数达到均线周期后自动显示。
-                    {!weekly && ` 最早日 K 为 ${data.dates[0]}。`}
+                    {daily && ` 最早日 K 为 ${data.dates[0]}。`}
                 </div>}
                 {dailyMa144Warming && <div className="sim-sync-warmup">
                     MA144 预热（{data.dates.length}/144 根）。虚线按已有日 K 收盘价均值绘制。
                 </div>}
                 <ReactECharts option={option} notMerge onEvents={chartEvents} style={{height:310}}/>
                 <div className="sim-sync-note">
-                    {weekly?`使用${referenceProvider==='gm'?'掘金':'天勤'}加权行情，随回放更新。`:'当日日线由已显示的60分钟行情合成，夜盘归入下一交易日。'}
+                    {note}
                     {weekly && !data.currentBars && (intradayLoading?' 正在加载当日加权行情。':' 当前计入已完成交易日。')}
                     {data.estimated?' 暂无后续交易日历，夜盘日期暂估。':''}
                 </div>
-            </> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={`暂无${period}数据`}/>}
+            </> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={`暂无${periodLabel}数据`}/>}
         {!loading && !error && intradayError && <Alert type="warning" showIcon message="当日加权行情暂不可用"
             description={<><div>{intradayError}</div><Button type="link" size="small" onClick={onRetry}>{retryLabel}</Button></>}/>}
     </Card>;
@@ -284,18 +311,20 @@ export default function SimulatedMarketPage() {
     const [contractReload,setContractReload]=useState(0);
     const {only159Contracts}=useBacktest();
     const [loading,setLoading]=useState(false), [market,setMarket]=useState(null);
-    const [hourLegend,setHourLegend]=useState(defaultReplayLegend);
+    const [mainLegend,setMainLegend]=useState(defaultReplayLegend);
     const [replay,setReplay]=useState({cursor:0,account:null});
     const {cursor,account}=replay;
     const [quickPanel,setQuickPanel]=useState(null);
     const [reviewCursor,setReviewCursor]=useState(null);
+    const [noteSnapshot,setNoteSnapshot]=useState(null);
     const [daily,setDaily]=useState(null), [dailyLoading,setDailyLoading]=useState(false), [dailyError,setDailyError]=useState('');
     const [weeklyReference,setWeeklyReference]=useState(null);
     const weeklyRequest=useRef(null);
-    const [playing,setPlaying]=useState(false), [lots,setLots]=useState(1), [speed,setSpeed]=useState(800), [session,setSession]=useState(null);
+    const [playing,setPlaying]=useState(false), [lots,setLots]=useState(1), [speed,setSpeed]=useState(1500), [session,setSession]=useState(null);
     const [stopDraft,setStopDraft]=useState(null);
     const [stopLotsDraft,setStopLotsDraft]=useState(null);
     const product=Form.useWatch('symbol',form), contract=Form.useWatch('contract_month',form), provider=Form.useWatch('data_provider',form), mode=Form.useWatch('data_source_mode',form)||'contract', controller=useRef(null);
+    const replayPeriod=Form.useWatch('period',form) || '60';
     const previousProduct=useRef(), previousStart=useRef(null);
     const revision=useRef(0);
     const [savedSnapshot,setSavedSnapshot]=useState(null), [saving,setSaving]=useState(false), [saveError,setSaveError]=useState('');
@@ -424,15 +453,17 @@ export default function SimulatedMarketPage() {
         }
         const cancel=new AbortController();controller.current=cancel;
         try {const {symbol,data_source}=replayRequestSelection(values);
-            const {data}=await api.post('/api/simulated-market',{symbol,start_date:values.start_date?.format('YYYY-MM-DD'),data_provider:values.data_provider||'tqsdk',data_source,synthesize_60:values.synthesize_60||false},{signal:cancel.signal});
+            const period=values.period || '60';
+            const synthesize_60=period==='60' && Boolean(values.synthesize_60);
+            const {data}=await api.post('/api/simulated-market',{symbol,start_date:values.start_date?.format('YYYY-MM-DD'),data_provider:values.data_provider||'tqsdk',data_source,period,synthesize_60},{signal:cancel.signal});
             const settings={initial_cash:values.initial_cash,margin_rate:values.margin_rate/100,fee:values.fee,
                 product:values.symbol,symbol,data_source,data_provider:data.data_info.provider || values.data_provider || 'tqsdk',
-                synthesize_60:values.synthesize_60||false};
+                period:data.data_info.period || period,synthesize_60};
             const startDate=data.dates[data.start_index].slice(0,10);
             setMarket(data);
             resetReplay(data,settings);
             loadDaily(symbol,startDate,settings.data_provider,data_source,cancel);
-            if (data_source==='weighted') setWeeklyReference(null);
+            if (settings.period==='5' || data_source==='weighted') setWeeklyReference(null);
             else loadWeeklyReference(settings,startDate,cancel);
         } catch(error){if(!api.isCancel(error)) message.error(error.response?.data?.detail || error.message || '行情加载失败');}
         finally{if(controller.current===cancel)setLoading(false);}
@@ -441,6 +472,7 @@ export default function SimulatedMarketPage() {
     const visibleCursor=reviewCursor ?? cursor;
     const reviewing=reviewCursor!==null;
     const replayTime=market?.dates[visibleCursor], visiblePrice=market?.ohlc[visibleCursor]?.[1];
+    const qk=replayRangeAverage(market?.ohlc,visibleCursor);
     const orderHistory=account?.orders;
     const reviewPosition=useMemo(()=>reviewing && orderHistory ? positionAtTime(orderHistory,replayTime) : null,
         [reviewing,orderHistory,replayTime]);
@@ -453,7 +485,7 @@ export default function SimulatedMarketPage() {
         setSaving(true);
         setSaveError('');
         const payload={revision:++revision.current,symbol:session.symbol,data_provider:market.data_info.provider || 'tqsdk',
-            data_source:market.data_info.data_source || session.data_source,synthesize_60:session.synthesize_60,
+            data_source:market.data_info.data_source || session.data_source,period:session.period,synthesize_60:session.synthesize_60,
             start_date:market.dates[market.start_index],current_time:market.dates[cursor],current_price:price,
             initial_cash:session.initial_cash,balance:account.balance,multiplier:market.multiplier,
             margin_rate:session.margin_rate,fee:session.fee,position:account.position,orders:account.orders};
@@ -467,19 +499,22 @@ export default function SimulatedMarketPage() {
             setSaving(false);
         }
     };
-    const hourDkx=useMemo(()=>market ? calculateDkx(market.ohlc) : null,[market]);
-    const hourMa144=useMemo(()=>market ? (market.ma144 ?? movingAverage(market.ohlc,144)) : null,[market]);
-    const missingHourAverages=[market?.ma55[visibleCursor]==null && 'MA55',hourMa144?.[visibleCursor]==null && 'MA144'].filter(Boolean);
-    const option=useMemo(()=>market&&orderHistory ? chartOption(market,visibleCursor,orderHistory,visibleStop,hourDkx,hourMa144,hourLegend) : null,
-        [market,visibleCursor,orderHistory,visibleStop,hourDkx,hourMa144,hourLegend]);
+    const mainDkx=useMemo(()=>market ? calculateDkx(market.ohlc) : null,[market]);
+    const mainMa144=useMemo(()=>market ? (market.ma144 ?? movingAverage(market.ohlc,144)) : null,[market]);
+    const missingMainAverages=[market?.ma55[visibleCursor]==null && 'MA55',mainMa144?.[visibleCursor]==null && 'MA144'].filter(Boolean);
+    const option=useMemo(()=>market&&orderHistory ? chartOption(market,visibleCursor,orderHistory,visibleStop,mainDkx,mainMa144,mainLegend) : null,
+        [market,visibleCursor,orderHistory,visibleStop,mainDkx,mainMa144,mainLegend]);
     const dailyView=useMemo(()=>buildReplayDaily(market,daily,visibleCursor),[market,daily,visibleCursor]);
+    const isFiveMinuteReplay=session?.period==='5';
+    const hourlyView=useMemo(()=>isFiveMinuteReplay ? buildReplayHourly(market,visibleCursor) : null,
+        [isFiveMinuteReplay,market,visibleCursor]);
     const replayIsWeighted=session?.data_source==='weighted';
     const weeklyDaily=replayIsWeighted?daily:weeklyReference?.daily;
     const weeklyMarket=replayIsWeighted?market:weeklyReference?.market;
     const clockAtBarEnd=session?.data_provider==='akshare' && !session.synthesize_60;
-    const weeklyView=useMemo(()=>buildWeightedReplayWeekly(weeklyDaily,weeklyMarket,replayTime,clockAtBarEnd),
-        [weeklyDaily,weeklyMarket,replayTime,clockAtBarEnd]);
-    const hourChartEvents=useMemo(()=>({legendselectchanged:event=>setHourLegend(event.selected)}),[]);
+    const weeklyView=useMemo(()=>isFiveMinuteReplay ? null : buildWeightedReplayWeekly(weeklyDaily,weeklyMarket,replayTime,clockAtBarEnd),
+        [isFiveMinuteReplay,weeklyDaily,weeklyMarket,replayTime,clockAtBarEnd]);
+    const mainChartEvents=useMemo(()=>({legendselectchanged:event=>setMainLegend(event.selected)}),[]);
     const retryDaily=()=>loadDaily(session.symbol,market.dates[market.start_index].slice(0,10),
         session.data_provider,session.data_source,controller.current);
     const retryWeekly=()=>replayIsWeighted?retryDaily():loadWeeklyReference(session,market.dates[market.start_index].slice(0,10),controller.current);
@@ -500,7 +535,7 @@ export default function SimulatedMarketPage() {
         advanceReplay();
     },[canStepForward,reviewing,cursor,advanceReplay]);
     useEffect(()=>{
-        if (!market || loading) return;
+        if (!market || loading || noteSnapshot) return;
         const onKeyDown=event=>{
             if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
             if (event.key!=='ArrowLeft' && event.key!=='ArrowRight') return;
@@ -513,7 +548,7 @@ export default function SimulatedMarketPage() {
         };
         window.addEventListener('keydown',onKeyDown);
         return ()=>window.removeEventListener('keydown',onKeyDown);
-    },[market,loading,stepBackward,stepForward]);
+    },[market,loading,noteSnapshot,stepBackward,stepForward]);
     const executeOrder = (execute, details = {}) => {
         if (reviewing) return;
         setPlaying(false);
@@ -529,16 +564,40 @@ export default function SimulatedMarketPage() {
         }
     };
     const changeStop = (stopPrice,stopLots = null) => {
-        if (!position || reviewing) return;
+        if (!position || reviewing) return false;
         setPlaying(false);
         try {
             const next=updatePositionStop(account,stopPrice,price,stopLots);
             setReplay({cursor,account:next});
             setStopDraft(stopPrice);
             setStopLotsDraft(stopLots);
+            return true;
         } catch (error) {
             message.error(error.message);
+            return false;
         }
+    };
+    const canSetFullStop=Boolean(position && !reviewing && stopDraft!=null &&
+        (stopDraft!==position.stopPrice || position.stopLots!=null));
+    const setFullStop=()=>{
+        if (canSetFullStop && changeStop(stopDraft)) message.success('全仓止损已设置');
+    };
+    const openReplayNote=()=>{
+        setPlaying(false);
+        const first=visibleCursor-qk.count+1;
+        const notePosition=reviewing?reviewPosition:position;
+        setNoteSnapshot({
+            symbol:session.symbol,period:session.period,data_provider:session.data_provider,
+            data_source:session.data_source,synthesize_60:session.synthesize_60,
+            candles:market.ohlc.slice(first,visibleCursor+1).map((ohlc,index)=>({date:market.dates[first+index],ohlc})),
+            indicators:{
+                ma20:market.ma20[visibleCursor],ma55:market.ma55[visibleCursor],ma144:mainMa144[visibleCursor],
+                dkx:mainDkx.dkx[visibleCursor],madkx:mainDkx.madkx[visibleCursor],dif:market.dif[visibleCursor],
+                dea:market.dea[visibleCursor],macd:market.macd[visibleCursor],qk:qk.points,qk_count:qk.count,
+            },
+            position:notePosition ? {direction:notePosition.direction,size:notePosition.size,price:notePosition.price,
+                stop_price:visibleStop ?? null,unrealized:floating} : null,
+        });
     };
     const changeQuickPanel = (panel,open) => setQuickPanel(current=>open?panel:current===panel?null:current);
     const stopControlProps={position,reviewing,stopDraft,setStopDraft,stopLotsDraft,setStopLotsDraft,changeStop};
@@ -552,10 +611,10 @@ export default function SimulatedMarketPage() {
         {title:'成交价',dataIndex:'price',width:100},{title:'手数',dataIndex:'size',width:70},{title:'手续费',dataIndex:'fee',width:100,render:money},
         {title:'本次净盈亏',dataIndex:'pnl',width:120,render:v=>v==null?'—':<span style={{color:color(v)}}>{money(v)}</span>}];
     return <div className="sim-market">
-        <div className="sim-hero"><div><div className="sim-eyebrow"><FundViewOutlined/> HISTORICAL REPLAY</div><h1>模拟交易盘面</h1><p>回到历史行情，逐根观察走势，练习开仓和平仓。</p></div><span>60 MIN / REPLAY</span></div>
+        <div className="sim-hero"><div><div className="sim-eyebrow"><FundViewOutlined/> HISTORICAL REPLAY</div><h1>模拟交易盘面</h1><p>回到历史行情，逐根观察走势，练习开仓和平仓。</p></div><span>{session?.period || replayPeriod} MIN / REPLAY</span></div>
         {catalogError&&<Alert type="error" showIcon message={catalogError}/>}
         <Card className="sim-card" title="模拟设置">
-            <Form form={form} layout="vertical" onFinish={start} initialValues={{data_provider:'tqsdk',data_source_mode:'contract',start_date:dayjs().subtract(30,'day'),initial_cash:100000,margin_rate:10,fee:0,synthesize_60:false}}>
+            <Form form={form} layout="vertical" onFinish={start} initialValues={{data_provider:'tqsdk',data_source_mode:'contract',period:'60',start_date:dayjs().subtract(30,'day'),initial_cash:100000,margin_rate:10,fee:10,synthesize_60:false}}>
                 <Row gutter={[16,0]}>
                     <Col xs={24} md={12} xl={8}><DataProviderSelect form={form} contractOnly={!!contractRange}/></Col>
                     <Col xs={24} md={8} xl={4}><Form.Item name="symbol" label="交易品种" rules={[{required:true,message:'请选择品种'}]}><Select showSearch optionFilterProp="label" options={symbols.map(x=>({value:x.code,label:x.name}))}/></Form.Item></Col>
@@ -573,7 +632,11 @@ export default function SimulatedMarketPage() {
                     <Col xs={24} md={8} xl={4}><Form.Item name="initial_cash" label="初始资金（元）" rules={[{required:true,type:'number',min:1}]}><InputNumber min={1} style={{width:'100%'}}/></Form.Item></Col>
                     <Col xs={12} md={8} xl={3}><Form.Item name="margin_rate" label="保证金率（%）" rules={[{required:true,type:'number',min:0.01,max:100}]}><InputNumber min={0.01} max={100} style={{width:'100%'}}/></Form.Item></Col>
                     <Col xs={12} md={8} xl={3}><Form.Item name="fee" label="单边手续费（元/手）" rules={[{required:true,type:'number',min:0}]}><InputNumber min={0} style={{width:'100%'}}/></Form.Item></Col>
-                    <Col xs={24} md={12} xl={12} className="sim-start"><Button type="primary" size="large" htmlType="submit" loading={loading} disabled={saving} icon={<PlayCircleOutlined/>}>加载行情并开始</Button></Col>
+                    <Col xs={24} md={8} xl={6}><Form.Item name="period" label="回放周期"
+                        extra={session && replayPeriod!==session.period ? '点击「加载行情并开始」开启新周期的模拟' : undefined}>
+                        <Select options={[{value:'60',label:'60 分钟模式'},{value:'5',label:'5 分钟模式'}]}/>
+                    </Form.Item></Col>
+                    <Col xs={24} md={12} xl={8} className="sim-start"><Button type="primary" size="large" htmlType="submit" loading={loading} disabled={saving} icon={<PlayCircleOutlined/>}>加载行情并开始</Button></Col>
                 </Row>
                 {mode==='weighted' && provider==='akshare' && <Alert type="warning" showIcon message="新浪来源暂不支持模拟加权指数，请选择天勤或掘金" style={{marginBottom:12}}/>}
             </Form>
@@ -587,6 +650,7 @@ export default function SimulatedMarketPage() {
                 </Typography.Text>
                 <Space wrap>
                     {savedSnapshot && <Link to={`/simulation-history/${session.id}`}>查看已保存记录</Link>}
+                    <Button icon={<ReloadOutlined/>} disabled={saving || loading} onClick={()=>resetReplay(market,session)}>重新模拟</Button>
                     <Button type="primary" icon={<SaveOutlined/>} loading={saving} disabled={loading || reviewing || alreadyRecorded} onClick={recordSimulation}>记录模拟</Button>
                 </Space>
             </div>
@@ -598,16 +662,19 @@ export default function SimulatedMarketPage() {
                     <small>{reviewing ? (reviewPosition ? `当时持${reviewPosition.direction===1?'多':'空'} ${reviewPosition.size} 手 · 均价 ${money(reviewPosition.price)}` : '当时空仓') : '按当前收盘价计算'}</small></div>
                 <div><span>{reviewing?'回看收盘价':'当前价格'}</span><strong>{money(visiblePrice)}</strong><small>{session.symbol} · {replayTime}</small></div>
             </div>
-            <Row gutter={[16,16]}><Col xs={24} xl={17} xxl={18}><Card className="sim-card sim-chart" title={<Space><span>行情回放</span><Tag color="blue">{session.symbol}</Tag><Tag>60分钟</Tag><Tag>{market.data_info.provider_name}</Tag><Tag>{session.data_source==='weighted'?'加权指数':market.analysis_window?'具体合约':'主力连续'}</Tag></Space>} extra={<span className="sim-progress">{visibleCursor-market.start_index+1} / {market.dates.length-market.start_index} 根</span>}>
-                {missingHourAverages.length>0 && <Alert type="warning" showIcon style={{marginBottom:12}} message="均线预热数据不足"
-                    description={`${missingHourAverages.join('、')}将在累积足够的 60 分钟 K 线后显示。`}/>}
+            <Row gutter={[16,16]}><Col xs={24} xl={17} xxl={18}><Card className="sim-card sim-chart" title={<Space wrap><span>行情回放</span><Tag color="blue">{session.symbol}</Tag><Tag>{session.period}分钟</Tag><Tag>{market.data_info.provider_name}</Tag><Tag>{session.data_source==='weighted'?'加权指数':market.analysis_window?'具体合约':'主力连续'}</Tag></Space>} extra={<div className="sim-chart-meta">
+                <span className="sim-progress">{visibleCursor-market.start_index+1} / {market.dates.length-market.start_index} 根</span>
+                {qk.points!==null && <span className="sim-qk" title={`最近 ${qk.count} 根 K 线的平均振幅（含当前）`}><strong>QK</strong> {qkText(qk.points)} 点</span>}
+                <Button size="small" icon={<FormOutlined/>} disabled={loading} onClick={openReplayNote}>回测想法</Button>
+            </div>}>
+                {missingMainAverages.length>0 && <Alert type="warning" showIcon style={{marginBottom:12}} message="均线预热数据不足"
+                    description={`${missingMainAverages.join('、')}将在累积足够的 ${session.period} 分钟 K 线后显示。`}/>}
                 <div className="sim-controls"><Space wrap>
                     <Button icon={<StepBackwardOutlined/>} disabled={!canStepBackward} onClick={stepBackward} title="快捷键 ←" aria-keyshortcuts="ArrowLeft">上一根</Button>
                     <Button icon={<StepForwardOutlined/>} disabled={!canStepForward} onClick={stepForward} title="快捷键 →" aria-keyshortcuts="ArrowRight">下一根</Button>
                     {reviewing && <Button onClick={()=>setReviewCursor(null)}>回到最新</Button>}
                     <Button type="primary" ghost disabled={reviewing || atEnd} icon={playing?<PauseCircleOutlined/>:<PlayCircleOutlined/>} onClick={()=>setPlaying(v=>!v)}>{playing?'暂停':'自动播放'}</Button>
                     <Select value={speed} onChange={setSpeed} style={{width:110}} options={[{value:1500,label:'慢速'},{value:800,label:'正常'},{value:300,label:'快速'}]}/>
-                    <Button icon={<ReloadOutlined/>} disabled={saving || loading} onClick={()=>resetReplay(market,session)}>重新模拟</Button>
                     <SimulationActionPopover label="模拟下单" title="快捷模拟下单" type="primary"
                         open={quickPanel==='order'} onOpenChange={open=>changeQuickPanel('order',open)}>
                         {orderControls}
@@ -617,26 +684,37 @@ export default function SimulatedMarketPage() {
                         <InputNumber id="sim-shortcut-lots" min={1} max={MAX_POSITION_LOTS} precision={0} value={lots}
                             onChange={setLots} disabled={reviewing} style={{width:76}}/>
                         <SimulationTradeButtons compact position={position} lots={lots} reviewing={reviewing} executeOrder={executeOrder}/>
-                        {position && <SimulationActionPopover label="止损" title="快捷止损" disabled={reviewing}
-                            open={quickPanel==='stop'} onOpenChange={open=>changeQuickPanel('stop',open)}>
-                            <SimulationStopControls compact {...stopControlProps}/>
-                        </SimulationActionPopover>}
+                        {position && <div className="sim-quick-stop">
+                            <SimulationActionPopover label="止损" title="快捷止损" disabled={reviewing}
+                                open={quickPanel==='stop'} onOpenChange={open=>changeQuickPanel('stop',open)}>
+                                <SimulationStopControls compact {...stopControlProps}/>
+                            </SimulationActionPopover>
+                            <Space.Compact title="输入价格后按回车，止损触发时平掉全部持仓">
+                                <InputNumber className="sim-quick-stop-price" aria-label="全仓止损价" placeholder="止损价"
+                                    controls={false} value={stopDraft} onChange={setStopDraft} disabled={reviewing}
+                                    onFocus={()=>setPlaying(false)} onPressEnter={setFullStop}/>
+                                <Button aria-label="设置全仓止损" disabled={!canSetFullStop} onClick={setFullStop}>设全仓</Button>
+                            </Space.Compact>
+                        </div>}
                     </div>
                 </Space>
                     <span role="status">{reviewing ? (reviewPosition ? <>回看浮动盈亏 <b style={{color:color(floating)}}>{money(floating)} 元</b></> : '回看中 · 当时空仓')
                         : atEnd?'已到最后一根行情':'未来行情尚未显示'}</span></div>
-                <ReactECharts option={option} notMerge onEvents={hourChartEvents} style={{height:570}}/>
+                <ReactECharts option={option} notMerge onEvents={mainChartEvents} style={{height:'var(--sim-main-chart-height)'}}/>
                 <SimulationEntryLedger orders={orderHistory}/>
             </Card></Col><Col xs={24} xl={7} xxl={6}><div className="sim-side-stack">
-                <SynchronizedCandleCard key={`daily-${session.id}`} data={dailyView} loading={dailyLoading} error={dailyError} onRetry={retryDaily}/>
-                <SynchronizedCandleCard weekly data={weeklyView} loading={replayIsWeighted?dailyLoading:weeklyReference?.loading}
+                {isFiveMinuteReplay && <SynchronizedCandleCard key={`hourly-${session.id}`} period="hourly" sourceMinutes="5" data={hourlyView}/>}
+                <SynchronizedCandleCard key={`daily-${session.id}`} data={dailyView} sourceMinutes={session.period}
+                    loading={dailyLoading} error={dailyError} onRetry={retryDaily}/>
+                {!isFiveMinuteReplay && <SynchronizedCandleCard period="weekly" data={weeklyView} loading={replayIsWeighted?dailyLoading:weeklyReference?.loading}
                     error={replayIsWeighted?dailyError:weeklyReference?.error} onRetry={retryWeekly} referenceProvider={session.data_provider}
-                    intradayLoading={weeklyReference?.intradayLoading} intradayError={weeklyReference?.intradayError}/>
+                    intradayLoading={weeklyReference?.intradayLoading} intradayError={weeklyReference?.intradayError}/>}
                 <Card className="sim-card sim-order" title="模拟下单" extra={<Tag color="processing">模拟</Tag>}>
                 {orderControls}
             </Card></div></Col></Row>
             <Card className="sim-card" title="模拟成交记录" extra={`${account.orders.length} 笔`}><Table rowKey={(_,index)=>index} columns={columns} dataSource={account.orders} pagination={{pageSize:8,hideOnSinglePage:true}} scroll={{x:650}} locale={{emptyText:'暂无模拟成交'}}/></Card>
             <Alert type="info" showIcon message="模拟口径" description="按所选来源的 K 线时间回放，手动下单按收盘价成交，止损单按触发价或跳空开盘价成交。净盈亏包含开平仓手续费，保证金按当前价格估算，不另计滑点、不自动强平。点「记录模拟」保存当前进度、持仓和成交，同一次模拟再次记录会更新原条目。离开页面后可查看已保存记录。"/>
         </>}
+        {noteSnapshot && <ReplayNoteDrawer snapshot={noteSnapshot} onClose={()=>setNoteSnapshot(null)}/>}
     </div>;
 }

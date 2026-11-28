@@ -6,6 +6,7 @@ from .market_cache import is_contract
 from .constants import get_multiplier
 from .contract_backtest import contract_window
 from .gm_provider import DAILY_HISTORY_DAYS
+from .synthetic_hour import trading_hour_windows
 
 WEIGHTED_REPLAY_HISTORY_WEEKS = 156
 CONTRACT_DAILY_WARMUP_DAYS = 730
@@ -40,7 +41,25 @@ def _replay_scope(symbol, start_date, data_provider, data_source):
     return start, window
 
 
-def load_replay_market(symbol, start_date=None, synthesize_60=False, data_provider='tqsdk', data_source='main'):
+def _replay_hour_slots(index, symbol, data_provider):
+    # Sina marks the end of each 5-minute bar. Use its start only to assign the bar to a slot.
+    starts = index - pd.Timedelta(minutes=5) if data_provider == 'akshare' else index
+    slots = []
+    for start, _, sections in trading_hour_windows(starts[0], starts[-1], symbol):
+        ranges = []
+        for left, right in sections:
+            first, stop = starts.searchsorted([left, right]).tolist()
+            if first < stop:
+                ranges.append([first, stop])
+        if ranges:
+            slots.append({'date': start.strftime('%Y-%m-%d %H:%M:%S'), 'ranges': ranges})
+    return slots
+
+
+def load_replay_market(symbol, start_date=None, synthesize_60=False, data_provider='tqsdk', data_source='main', period='60'):
+    if period not in ('5', '60'):
+        raise ValueError('模拟回放仅支持5分钟或60分钟')
+    synthesize_60 = synthesize_60 and period == '60'
     start, window = _replay_scope(symbol, start_date, data_provider, data_source)
     # GM's default rolling window is relative to today; request pre-start data
     # explicitly so historical replays retain the same indicator warmup.
@@ -48,13 +67,13 @@ def load_replay_market(symbol, start_date=None, synthesize_60=False, data_provid
     end_date = window['end_date'] if window else None
     if data_provider == 'akshare' and not synthesize_60 and not window:
         # Strict mode prevents a failed minute request silently becoming daily data.
-        df = fetch_futures_data(symbol, period='60', data_source=data_source, strict=True)
+        df = fetch_futures_data(symbol, period=period, data_source=data_source, strict=True)
     else:
-        df = fetch_data(symbol, period='60', market_type='futures', data_provider=data_provider,
+        df = fetch_data(symbol, period=period, market_type='futures', data_provider=data_provider,
                         data_source=data_source, cache_contract=bool(window), start_date=fetch_start,
                         end_date=end_date, required_start_date=start.strftime('%Y-%m-%d'), synthesize_60=synthesize_60)
     if df is None or df.empty:
-        raise ValueError('未获取到已完成的60分钟行情')
+        raise ValueError(f'未获取到已完成的{period}分钟行情')
     df = df.copy()
     df.index = pd.DatetimeIndex(pd.to_datetime(df.index))
     if df.index.tz is not None:
@@ -67,7 +86,7 @@ def load_replay_market(symbol, start_date=None, synthesize_60=False, data_provid
     if window:
         df = df.loc[df.index < pd.Timestamp(window['end_date']) + pd.Timedelta(days=1)].copy()
     if df.empty:
-        raise ValueError('所选时间范围没有已完成的60分钟行情')
+        raise ValueError(f'所选时间范围没有已完成的{period}分钟行情')
     if df.index.hasnans or df.index.has_duplicates:
         raise ValueError('行情时间缺失或重复，无法模拟')
     cols = ['Open','High','Low','Close']
@@ -97,9 +116,10 @@ def load_replay_market(symbol, start_date=None, synthesize_60=False, data_provid
             'analysis_window': {'start': start.strftime('%Y-%m-%d'), 'end': window['end_date'], 'default_start': window['start_date']} if window else None,
             'dates':df.index.strftime('%Y-%m-%d %H:%M:%S').tolist(),
             'ohlc':prices[['Open','Close','Low','High']].to_numpy(dtype=float).tolist(),
+            **({'hour_slots': _replay_hour_slots(df.index, symbol, data_provider)} if period == '5' else {}),
             'ma20':numbers(ma20), 'ma55':numbers(ma55), 'ma144':numbers(ma144),
             'dif':numbers(dif), 'dea':numbers(dea), 'macd':numbers(macd),
-            'data_info':{**info, 'symbol':symbol, 'provider':data_provider, 'data_source':data_source, 'provider_name':info.get('provider_name') or {'tqsdk':'天勤 TqSdk 免费版','gm':'掘金量化','akshare':'新浪财经'}[data_provider], 'period':'60', 'start':str(df.index.min()), 'end':str(df.index.max()), 'bars':len(df)}}
+            'data_info':{**info, 'symbol':symbol, 'provider':data_provider, 'data_source':data_source, 'provider_name':info.get('provider_name') or {'tqsdk':'天勤 TqSdk 免费版','gm':'掘金量化','akshare':'新浪财经'}[data_provider], 'period':period, 'start':str(df.index.min()), 'end':str(df.index.max()), 'bars':len(df)}}
 
 
 def load_replay_daily(symbol, start_date=None, data_provider='tqsdk', data_source='main'):

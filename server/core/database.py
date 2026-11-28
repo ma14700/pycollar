@@ -53,6 +53,15 @@ class SimulationRecord(Base):
     payload = Column(JSON, nullable=False)
 
 
+class BacktestNote(Base):
+    __tablename__ = "backtest_notes"
+
+    id = Column(String(36), primary_key=True)
+    created_at = Column(DateTime, nullable=False, index=True)
+    content = Column(Text, nullable=False)
+    snapshot = Column(JSON, nullable=False)
+
+
 def init_db():
     Base.metadata.create_all(bind=engine)
     from .migrations import upgrade_database

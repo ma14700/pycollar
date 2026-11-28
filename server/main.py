@@ -8,6 +8,7 @@ import os
 import json
 import logging
 from requests.exceptions import RequestException
+from uuid import UUID
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +19,8 @@ import akshare as ak
 import datetime
 from core.engine import BacktestEngine
 from core.errors import internal_error, unexpected_error
-from core.database import init_db, SessionLocal, BacktestRecord, SimulationRecord
+from core.database import init_db, SessionLocal, BacktestRecord, SimulationRecord, BacktestNote
+from core.backtest_notes import BacktestNotePayload, save_note, note_summary
 from core.history import history_page, summary_query, summary
 from core.optimizer import StrategyOptimizer
 from core.constants import get_multiplier, FUTURES_MULTIPLIERS, FUTURES_NAMES
@@ -167,6 +169,7 @@ class SimulationSnapshot(BaseModel):
     symbol: str = Field(min_length=2, max_length=24, pattern=r'^[A-Za-z]+(?:0|\d{4})$')
     data_provider: Literal['akshare', 'tqsdk', 'gm']
     data_source: Literal['main', 'weighted'] = 'main'
+    period: Literal['5', '60'] = '60'
     synthesize_60: bool = False
     start_date: str = Field(min_length=10, max_length=32)
     current_time: str = Field(min_length=10, max_length=32)
@@ -219,12 +222,35 @@ def delete_simulation_record(record_id: str, db: Session = Depends(get_db)):
     return {'status':'deleted'}
 
 
+@app.get('/api/backtest-notes')
+def list_backtest_notes(page: int = Query(1, ge=1), db: Session = Depends(get_db)):
+    page_size = 12
+    notes = db.query(BacktestNote)
+    rows = notes.order_by(BacktestNote.created_at.desc(), BacktestNote.id.desc()).offset((page - 1) * page_size).limit(page_size)
+    return {'items': [note_summary(note) for note in rows], 'total': notes.count()}
+
+
+@app.get('/api/backtest-notes/{note_id}')
+def get_backtest_note(note_id: UUID, db: Session = Depends(get_db)):
+    note = db.get(BacktestNote, str(note_id))
+    if note is None:
+        raise HTTPException(status_code=404, detail='回测心得不存在')
+    return {**note_summary(note), 'content': note.content, 'snapshot': note.snapshot}
+
+
+@app.put('/api/backtest-notes/{note_id}')
+def put_backtest_note(note_id: UUID, payload: BacktestNotePayload, db: Session = Depends(get_db)):
+    save_note(db, str(note_id), payload)
+    return {'id': str(note_id)}
+
+
 class SimulatedMarketRequest(BaseModel):
     data_source: Literal['main', 'weighted'] = 'main'
     symbol: str = Field(min_length=2, max_length=24, pattern=r'^[A-Za-z]+(?:0|\d{4})$')
     start_date: Optional[str] = Field(default=None, min_length=10, max_length=10, pattern=r'^\d{4}-\d{2}-\d{2}$')
     synthesize_60: bool = False
     data_provider: Literal['akshare', 'tqsdk', 'gm'] = 'tqsdk'
+    period: Literal['5', '60'] = '60'
 
 
 class SimulatedDailyRequest(BaseModel):

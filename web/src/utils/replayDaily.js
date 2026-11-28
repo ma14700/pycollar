@@ -27,6 +27,18 @@ function tradingDayInfo(timestamp, dailyDates) {
 export function replayTradingDay(timestamp, dailyDates) {
     return tradingDayInfo(timestamp,dailyDates).day;
 }
+export function candleRange([,,low,high]) {
+    return Math.abs(high-low);
+}
+export function replayRangeAverage(bars,cursor) {
+    const sampleSize=50;
+    const first=Math.max(0,cursor-sampleSize+1);
+    const count=cursor-first+1;
+    if (!bars?.[cursor] || count<1) return {points:null,count:0};
+    let total=0;
+    for (let index=first;index<=cursor;index++) total+=candleRange(bars[index]);
+    return {points:total/count,count};
+}
 export function movingAverage(bars, period, minBars=period) {
     let sum=0;
     return bars.map((bar,index)=>{
@@ -82,6 +94,34 @@ export function buildReplayDaily(market,daily,cursor) {
     if (!daily || !timestamp) return null;
     const visible=visibleDailyCandles(market,daily,timestamp,cursor);
     return {...visible,...replayIndicators(visible.ohlc,1)};
+}
+
+export function buildReplayHourly(market,cursor) {
+    if (!market?.hour_slots?.length) return null;
+    const dates=[], ohlc=[];
+    let currentBars=0;
+    for (const slot of market.hour_slots) {
+        if (slot.ranges[0][0]>cursor) break;
+        let merged=null, count=0;
+        for (const [first,end] of slot.ranges) {
+            const stop=Math.min(end,cursor+1);
+            for (let index=first;index<stop;index++) {
+                const [open,close,low,high]=market.ohlc[index];
+                if (merged) {
+                    merged[1]=close;
+                    merged[2]=Math.min(merged[2],low);
+                    merged[3]=Math.max(merged[3],high);
+                } else {
+                    merged=[open,close,low,high];
+                }
+                count++;
+            }
+        }
+        dates.push(slot.date);
+        ohlc.push(merged);
+        currentBars=count;
+    }
+    return dates.length ? {dates,ohlc,...replayIndicators(ohlc),currentBars} : null;
 }
 
 function replayWeekEnd(day) {

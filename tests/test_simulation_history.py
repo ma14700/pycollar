@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from server import main
+from server.core.simulation_history import save_snapshot
 
 
 class SimulationHistoryTests(unittest.TestCase):
@@ -72,6 +73,14 @@ class SimulationHistoryTests(unittest.TestCase):
         row=main.get_simulation_record(self.id,self.db)
         self.assertEqual(row['data_source'],'weighted')
         self.assertEqual(row['snapshot']['data_source'],'weighted')
+
+    def test_five_minute_period_is_saved_and_old_records_default_to_sixty(self):
+        save_snapshot(self.db,self.id,1,self.data)
+        self.assertEqual(main.get_simulation_record(self.id,self.db)['period'],'60')
+        snapshot = main.SimulationSnapshot(**{**self.data,'revision':2,'period':'5','synthesize_60':False})
+        main.put_simulation_record(self.id,snapshot,self.db)
+        self.assertEqual(main.list_simulation_records(self.db)['items'][0]['period'],'5')
+        self.assertEqual(main.get_simulation_record(self.id,self.db)['snapshot']['period'],'5')
 
     def test_snapshot_without_trades_can_be_saved(self):
         snapshot = {**self.data, 'position':None, 'balance':self.data['initial_cash'], 'orders':[]}

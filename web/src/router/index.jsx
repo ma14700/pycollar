@@ -13,6 +13,7 @@ import SimulationHistoryPage, { SimulationHistoryDetailPage } from '../pages/Sim
 import RecentNewsPage from '../pages/RecentNews';
 import SymbolScanPage from '../pages/SymbolScan';
 import AGradeBacktestPage from '../pages/AGradeBacktest';
+import BacktestNotesPage from '../pages/BacktestNotes';
 
 const router = createBrowserRouter([
   {
@@ -46,6 +47,10 @@ const router = createBrowserRouter([
       {
         path: 'logs',
         element: <LogsPage />,
+      },
+      {
+        path: 'backtest-notes',
+        element: <BacktestNotesPage />,
       },
       {
         path: 'history',
