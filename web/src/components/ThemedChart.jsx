@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import ReactECharts from 'echarts-for-react';
+import RegisteredChart from './RegisteredChart';
 import { useTheme } from '../context/ThemeContext';
 import { withChartTheme } from '../utils/chartTheme';
 
@@ -30,7 +30,7 @@ export default function ThemedChart({
   }, [chartKey]);
 
   return (
-    <ReactECharts
+    <RegisteredChart
       key={chartKey}
       ref={ref}
       option={themedOption}

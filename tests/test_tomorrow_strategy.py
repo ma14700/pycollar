@@ -36,6 +36,18 @@ def price_frame(prices=None, period='D'):
 
 
 class TomorrowStrategyTests(unittest.TestCase):
+    def test_batch_skips_chart_generation_while_preserving_detail_request(self):
+        with patch.object(engine, 'fetch_data', return_value=price_frame()), contextlib.redirect_stdout(io.StringIO()):
+            with patch.object(engine, 'build_kline_payload') as chart:
+                row, = engine.BacktestEngine().analyze_batch(['JM0'], 'daily', {'fixed_size': 2},
+                                                            data_provider='tqsdk')
+                chart.assert_not_called()
+            self.assertNotIn('error', row)
+            detail = engine.BacktestEngine().analyze_detail(**row['analysis_request'])
+        self.assertTrue(detail['kline_data']['dates'])
+        self.assertEqual(row['analysis_request'], detail['analysis_request'])
+        self.assertEqual(detail['position_state'], {key: row[key] for key in detail['position_state']})
+
     def test_specific_contract_batch_and_detail_preserve_exact_instrument(self):
         def load(*args, **kwargs):
             symbol = kwargs.get('symbol', args[0] if args else None)

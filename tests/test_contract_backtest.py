@@ -83,6 +83,21 @@ class ContractBacktestTests(unittest.TestCase):
         self.assertEqual(result['contract_info']['end_date'], '2026-12-23')
         self.assertEqual(result['data_info']['end'][:10], '2026-10-29')
 
+    def test_explicit_contract_end_date_reaches_provider_and_bounds_results(self):
+        from routers import backtest as api
+        for end in ('2026-03-20', '2026-05-08'):
+            request = api.BacktestRequest(symbol='JM0', period='daily', strategy_params={'print_log': False},
+                data_provider='tqsdk', contract_month='2605', contract_end_date=end)
+            with patch.object(engine, 'fetch_data', return_value=self.frame()) as fetch, contextlib.redirect_stdout(io.StringIO()):
+                result = api.run_backtest(request)
+            self.assertEqual(fetch.call_args.kwargs['required_start_date'], '2025-12-01')
+            self.assertEqual(fetch.call_args.kwargs['end_date'], end)
+            self.assertEqual(result['contract_info']['end_date'], end)
+            self.assertEqual(result['data_info']['end'][:10], end)
+        for invalid in ('2025-11-30', '2026-02-30'):
+            with self.assertRaises(ValueError):
+                contract_scope('JM0', '2605', end_date=invalid)
+
     def test_listing_after_window_start_is_distinct_from_a_truncated_series(self):
         frame = self.frame('2026-02-01', '2026-05-31')
         with patch.object(engine, 'fetch_data', return_value=frame), contextlib.redirect_stdout(io.StringIO()):
@@ -132,7 +147,7 @@ class ContractBacktestTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0], 'JM2605')
 
     def test_api_uses_actual_contract_and_ignores_manually_supplied_dates(self):
-        from server import main as api
+        from routers import backtest as api
         metrics = dict(initial_cash=10000, final_value=10100, net_profit=100,
                        sharpe_ratio=0, max_drawdown=0, total_trades=1, win_rate=100)
         db = MagicMock()

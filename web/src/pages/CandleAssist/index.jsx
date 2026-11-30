@@ -67,7 +67,6 @@ export default function CandleAssistPage() {
     const request = useRef(null);
     const provider = Form.useWatch('data_provider', form) || 'tqsdk';
     const synthesize60 = Form.useWatch('synthesize_60', form) || false;
-    const period = Form.useWatch('period', form) || '60';
     const months = Form.useWatch('contract_month', form) || [];
     useEffect(() => {
         const controller = new AbortController();

@@ -172,7 +172,7 @@ const TomorrowStrategy = () => {
             title: '盈利点数',
             dataIndex: 'profit_points',
             key: 'profit_points',
-            render: (text, record) => {
+            render: text => {
                 if (text === '-' || text === 0) return <span style={{color: '#ccc'}}>-</span>;
                 const val = parseFloat(text);
                 if (isNaN(val)) return <span style={{color: '#ccc'}}>-</span>;

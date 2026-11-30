@@ -1,5 +1,7 @@
 import { randomId } from './randomId.js';
 
+const BATCH_SIZE = 4;
+
 // Owned by BacktestProvider, which stays mounted above the router.
 // Route subscribers can come and go without owning or canceling this queue.
 export function backtestErrorMessage(error) {
@@ -18,9 +20,10 @@ function outcome(items) {
         runError: items.length === 1 && !items[0].success ? items[0].error : null };
 }
 
-export function createBacktestTask(request, now = Date.now, checkpoint = null, prepareBatch = null) {
+export function createBacktestTask(request, now = Date.now, checkpoint = null, prepareBatch = null, requestBatch = null) {
     let state = { loading: false, activeRun: null, results: null, runError: null };
     let pending = null;
+    let pageClosing = false;
     const listeners = new Set();
     const update = patch => {
         state = { ...state, ...patch };
@@ -54,28 +57,62 @@ export function createBacktestTask(request, now = Date.now, checkpoint = null, p
                         preparedBatch = batchId;
                     } catch { /* A failed preflight must not prevent individual runs. */ }
                 }
-                for (const { payload, symbolName } of queue.slice(items.length)) {
+                const showTask = ({ payload, symbolName }) => {
                     update({ activeRun: { ...state.activeRun, symbol: payload.symbol, symbolName,
                         provider: payload.data_provider, strategy: payload.strategy_name } });
-                    try {
-                        const data = await request(payload, preparedBatch);
-                        items.push({ symbol: payload.symbol, strategy_name: payload.strategy_name, success: true,
-                            data: { ...data, backtest_request: payload } });
-                    } catch (error) {
-                        items.push({ symbol: payload.symbol, strategy_name: payload.strategy_name, success: false,
-                            error: backtestErrorMessage(error) });
-                    }
+                };
+                const record = async ({payload}, {success, data, error}) => {
+                    items.push({ symbol: payload.symbol, strategy_name: payload.strategy_name, success,
+                        ...(success ? {data: {...data, backtest_request: payload}} : {error}) });
                     await saveProgress();
                     update({ activeRun: { ...state.activeRun, completed: items.length,
-                        failed: items.filter(item => !item.success).length } });
+                        failed: state.activeRun.failed + Number(!success) } });
+                };
+
+                let streamAvailable = Boolean(requestBatch);
+                while (!pageClosing && items.length < queue.length) {
+                    const task = queue[items.length];
+                    showTask(task);
+                    const group = queue.slice(items.length, items.length + BATCH_SIZE);
+                    if (streamAvailable && group.length > 1) {
+                        let received = 0;
+                        try {
+                            for await (const row of requestBatch(group.map(item => item.payload), preparedBatch)) {
+                                const current = group[received];
+                                if (!current || row.index !== received || typeof row.success !== 'boolean' ||
+                                    (row.success && (!row.data || typeof row.data !== 'object' || Array.isArray(row.data)))) {
+                                    throw new Error('批量回测返回顺序或数据格式有误');
+                                }
+                                await record(current, row.success ? row : { success: false,
+                                    error: backtestErrorMessage({response: {data: row}}) });
+                                received++;
+                                if (received < group.length) showTask(group[received]);
+                            }
+                            if (received !== group.length) throw new Error('批量回测响应未完成');
+                        } catch {
+                            // Retry only items for which the stream gave us no complete result.
+                            streamAvailable = false;
+                        }
+                        continue;
+                    }
+                    let result;
+                    try {
+                        const data = await request(task.payload, preparedBatch);
+                        result = { success: true, data };
+                    } catch (error) {
+                        result = { success: false, error: backtestErrorMessage(error) };
+                    }
+                    await record(task, result);
                 }
-                update(outcome(items));
+                if (!pageClosing) update(outcome(items));
             } catch (error) {
                 update({ runError: error.message || '回测执行失败' });
             } finally {
                 pending = null;
-                update({ loading: false, activeRun: { ...state.activeRun, finishedAt: finishedAt ?? now(),
-                    status: state.runError || state.activeRun.failed === queue.length ? 'failed' : 'completed' } });
+                if (!pageClosing) {
+                    update({ loading: false, activeRun: { ...state.activeRun, finishedAt: finishedAt ?? now(),
+                        status: state.runError || state.activeRun.failed === queue.length ? 'failed' : 'completed' } });
+                }
             }
             return state;
         });
@@ -105,7 +142,7 @@ export function createBacktestTask(request, now = Date.now, checkpoint = null, p
         } catch { /* No usable local checkpoint. */ }
     };
 
-    return { start, resume, getSnapshot: () => state, subscribe: listener => {
+    return { start, resume, closePage: () => { pageClosing = true; }, getSnapshot: () => state, subscribe: listener => {
         listeners.add(listener);
         return () => listeners.delete(listener);
     } };

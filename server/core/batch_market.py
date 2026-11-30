@@ -37,7 +37,8 @@ class BatchMarket:
             try:
                 frame = loader(**shared)
                 if frame is not None and not frame.empty:
-                    frame = frame.copy(deep=True)
+                    # pandas 3 Copy-on-Write isolates changes to either frame.
+                    frame = frame.copy(deep=False)
                     frame.attrs['data_info'] = {**frame.attrs.get('data_info', {}), 'batch_snapshot': uuid4().hex}
                     with self.lock:
                         self.frames[key] = frame
@@ -56,7 +57,7 @@ class BatchMarket:
             return None
         if not frame.empty and original and shared.get('start_date') != original:
             frame = frame.loc[frame.index >= pd.Timestamp(original)]
-        return frame.copy(deep=True)
+        return frame.copy(deep=False)
 
 
 class BatchMarketRegistry:

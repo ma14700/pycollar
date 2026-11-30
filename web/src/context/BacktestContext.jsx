@@ -2,6 +2,7 @@ import React, { createContext, useState, useContext, useEffect, useSyncExternalS
 import axios from '../utils/api.js';
 import { message } from 'antd';
 import { createBacktestTask } from '../utils/backtestTask';
+import { streamBacktests } from '../utils/backtestStream';
 import { createBacktestCheckpoint } from '../utils/backtestCheckpoint';
 import { createBacktestSaver } from '../utils/backtestSave';
 
@@ -12,8 +13,13 @@ export const BacktestProvider = ({ children }) => {
   const [task] = useState(() => createBacktestTask((payload, batchId) =>
     axios.post('/api/backtest', payload, {params: batchId ? {batch_id: batchId} : {}}).then(response => response.data),
     Date.now, createBacktestCheckpoint(),
-    (batchId, tasks) => axios.post('/api/backtest/batch-market', { batch_id: batchId, tasks })));
-  useEffect(() => { void task.resume(); }, [task]);
+    (batchId, tasks) => axios.post('/api/backtest/batch-market', { batch_id: batchId, tasks }), streamBacktests));
+  useEffect(() => {
+    const close = event => { if (!event.persisted) task.closePage(); };
+    window.addEventListener('pagehide', close);
+    void task.resume();
+    return () => window.removeEventListener('pagehide', close);
+  }, [task]);
   const taskState = useSyncExternalStore(task.subscribe, task.getSnapshot);
   const [symbols, setSymbols] = useState([]);
   const [savedFormValues, setSavedFormValues] = useState(null);

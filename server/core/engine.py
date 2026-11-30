@@ -3,6 +3,7 @@ import pandas as pd
 import numpy as np
 import datetime
 import logging
+from time import perf_counter
 from .data_loader import fetch_data
 from . import strategy
 from .parameters import execution_options, filter_strategy_params
@@ -14,10 +15,23 @@ from .execution_delay import SignalDelayBroker, execution_delay_params
 from .symbol_scan import ScanBroker
 from .backtest_market import InsufficientMarketHistory, prepare_market
 from .chart_indicators import build_kline_payload
+from .market_worker import market_worker_session
 from .accounting import (configure_accounting, closed_trade_stats, equity_statistics,
                          AccountEquity, METRICS_VERSION)
 
 logger = logging.getLogger(__name__)
+
+
+def clean_data(value):
+    if isinstance(value, (float, np.floating)):
+        return float(value) if np.isfinite(value) else None
+    if isinstance(value, dict):
+        return {key: clean_data(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [clean_data(item) for item in value]
+    if isinstance(value, (np.int64, np.int32)):
+        return int(value)
+    return value
 
 
 class StrategyData(bt.feeds.PandasData):
@@ -36,9 +50,17 @@ class BacktestEngine:
         self.batch_market = batch_market
 
     def _fetch_market(self, **request):
+        started = perf_counter()
         if self.batch_market is not None:
-            return self.batch_market.fetch(fetch_data, **request)
-        return fetch_data(**request)
+            frame = self.batch_market.fetch(fetch_data, **request)
+        else:
+            frame = fetch_data(**request)
+        if logger.isEnabledFor(logging.DEBUG) and frame is not None:
+            info = frame.attrs.get('data_info', {})
+            logger.debug('Market data %s %s cache=%s downloaded_bars=%s total_ms=%.0f',
+                         request['data_provider'], request['period'], info.get('cache_status', 'bypass'),
+                         info.get('cache_downloaded_bars'), (perf_counter() - started) * 1000)
+        return frame
 
     @staticmethod
     def _analysis_bar_limit(period, strategy_params, StrategyClass=None, scan_window=None):
@@ -61,12 +83,13 @@ class BacktestEngine:
     def _filter_params(self, StrategyClass, params):
         return filter_strategy_params(StrategyClass, params)
 
-    def run(self, symbol, period, strategy_params, initial_cash=1000000.0, start_date=None, end_date=None, strategy_name='TrendFollowingStrategy', market_type='futures', data_source='main', data_provider='akshare', as_of=None, history_start=None, contract_month=None, daily_history_start=None, synthesize_60=False, scan_window=None, max_history_bars=None):
+    def run(self, symbol, period, strategy_params, initial_cash=1000000.0, start_date=None, end_date=None, strategy_name='TrendFollowingStrategy', market_type='futures', data_source='main', data_provider='akshare', as_of=None, history_start=None, contract_month=None, daily_history_start=None, synthesize_60=False, scan_window=None, max_history_bars=None, contract_end_date=None, *, position_only=False):
         strategy_params = strategy_params.copy()
         contract_info = None
         try:
             if contract_month:
-                contract_info = contract_scope(symbol, contract_month, market_type, data_provider, data_source)
+                contract_info = contract_scope(symbol, contract_month, market_type, data_provider, data_source,
+                                               end_date=contract_end_date)
                 symbol, start_date, end_date = (contract_info[key] for key in ('symbol', 'start_date', 'end_date'))
             initial_cash = float(initial_cash)
             if not np.isfinite(initial_cash) or initial_cash <= 0:
@@ -184,7 +207,7 @@ class BacktestEngine:
         cerebro.broker.setcash(initial_cash)
         
         # 4. 添加分析器
-        if scan_window is None:
+        if scan_window is None and not position_only:
             cerebro.addanalyzer(AccountEquity, _name='account_equity')
             cerebro.addanalyzer(bt.analyzers.TradeAnalyzer, _name='trades')
         
@@ -217,6 +240,21 @@ class BacktestEngine:
                 'strategy_info': {'name': strategy_name, 'params': filtered_params},
                 'execution_info': execution_info, 'data_info': data_info,
             }
+
+        last_price = float(df_raw['Close'].iloc[-1])
+        position = strat.position
+        position_state = {
+            'size': float(position.size),
+            'direction': '多' if position.size > 0 else '空' if position.size < 0 else '空仓',
+            'price': last_price,
+            'entry_price': float(position.price) if position.size else '-',
+            'hold_bars': len(strat) - strat.position_entry_bar if position.size and strat.position_entry_bar is not None else 0,
+            'profit_points': (last_price - position.price) * (1 if position.size > 0 else -1) if position.size else '-',
+        }
+        strategy_info = {'name': strategy_name, 'params': filtered_params}
+        if position_only:
+            return clean_data({'position_state': position_state, 'strategy_info': strategy_info,
+                               'execution_info': execution_info, 'data_info': data_info})
         
         # 如果有数据警告，插入到日志头部
         if data_warning:
@@ -277,43 +315,18 @@ class BacktestEngine:
 
         kline_data = build_kline_payload(df_raw, df_kline, strat, strategy_name, strategy_params, final_logs)
 
-        # 辅助函数：清理 NaN 和 Inf
-        def clean_data(obj):
-            if isinstance(obj, float):
-                if pd.isna(obj) or np.isinf(obj):
-                    return None
-                return obj
-            elif isinstance(obj, dict):
-                return {k: clean_data(v) for k, v in obj.items()}
-            elif isinstance(obj, list):
-                return [clean_data(v) for v in obj]
-            elif isinstance(obj, (np.int64, np.int32)):
-                return int(obj)
-            elif isinstance(obj, (np.float64, np.float32)):
-                if pd.isna(obj) or np.isinf(obj):
-                    return None
-                return float(obj)
-            return obj
-
         equity_stats = equity_statistics(final_equity_curve, initial_cash, period)
         raw_result = {
             "risk_reward_trades": getattr(strat, 'risk_reward_trades', []),
             "status": "success",
             "contract_info": contract_info,
-            "strategy_info": {"name": strategy_name, "params": filtered_params},
+            "strategy_info": strategy_info,
             "execution_info": execution_info,
             "pending_orders": [{"date": df_raw.index[-1].strftime('%Y-%m-%d %H:%M:%S'),
                                 "type": "buy" if order.isbuy() else "sell",
                                 "size": float(order.created.size)}
                                for order in strat.broker.orders if order.alive() and order.exectype == bt.Order.Market],
-            "position_state": {
-                "size": float(strat.position.size),
-                "direction": "多" if strat.position.size > 0 else "空" if strat.position.size < 0 else "空仓",
-                "price": float(df_raw['Close'].iloc[-1]),
-                "entry_price": float(strat.position.price) if strat.position.size else "-",
-                "hold_bars": len(strat) - strat.position_entry_bar if strat.position.size and strat.position_entry_bar is not None else 0,
-                "profit_points": (float(df_raw['Close'].iloc[-1]) - strat.position.price) * (1 if strat.position.size > 0 else -1) if strat.position.size else "-",
-            },
+            "position_state": position_state,
             "data_info": data_info,
             "equity_curve": final_equity_curve,
             "kline_data": kline_data,
@@ -356,7 +369,7 @@ class BacktestEngine:
     def analyze_detail(self, symbol, period, strategy_params, strategy_name='TrendFollowingStrategy',
                        market_type='futures', data_provider='akshare', data_source='main',
                        start_date=None, as_of=None, history_start=None, daily_history_start=None, synthesize_60=False,
-                       scan_window=None):
+                       scan_window=None, *, position_only=False):
         """Use the backtest executor without liquidating a live strategy at the data boundary."""
         params = strategy_params.copy()
         params['disable_auto_close'] = True
@@ -376,6 +389,7 @@ class BacktestEngine:
                           strategy_name=strategy_name, market_type=market_type,
                           data_provider=data_provider, data_source=data_source, as_of=as_of, history_start=history_start,
                           daily_history_start=daily_history_start, synthesize_60=synthesize_60,
+                          position_only=position_only,
                           **({'scan_window': scan_window} if scan_window is not None else {}),
                           **({'max_history_bars': max_bars} if max_bars is not None else {}))
         if 'error' not in result:
@@ -390,13 +404,15 @@ class BacktestEngine:
             }
         return result
 
+    @market_worker_session()
     def analyze_batch(self, symbols, period, strategy_params, strategy_name='TrendFollowingStrategy',
                       market_type='futures', data_provider='akshare', data_source='main', synthesize_60=False):
         results = []
         for symbol in symbols:
             try:
                 detail = self.analyze_detail(symbol, period, strategy_params,
-                                             strategy_name, market_type, data_provider, data_source, synthesize_60=synthesize_60)
+                                             strategy_name, market_type, data_provider, data_source,
+                                             synthesize_60=synthesize_60, position_only=True)
                 if 'error' in detail:
                     raise ValueError(detail['error'])
                 results.append({
@@ -412,6 +428,7 @@ class BacktestEngine:
                                 'direction': 'Error', 'entry_price': '-', 'profit_points': '-'})
         return results
 
+    @market_worker_session()
     def scan_signals(self, symbols, period, scan_window, strategy_params, strategy_name='TrendFollowingStrategy',
                      market_type='futures', data_provider='akshare', data_source='main', synthesize_60=False):
         results = []

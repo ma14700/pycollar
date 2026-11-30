@@ -4,13 +4,14 @@ import io
 import json
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import pandas as pd
 import backtrader as bt
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'server'))
 from core.engine import BacktestEngine
@@ -20,6 +21,7 @@ from core.parameters import execution_options
 from core.result_window import result_window
 from core.migrations import upgrade_database, schema_version
 from core.errors import unexpected_error
+from core.database import configure_sqlite_connection
 
 
 class ExecutionOptionsTests(unittest.TestCase):
@@ -80,6 +82,25 @@ class ResultWindowTests(unittest.TestCase):
 
 
 class MigrationTests(unittest.TestCase):
+    def test_archive_wal_allows_readers_during_an_uncommitted_write(self):
+        with TemporaryDirectory() as path:
+            engine = create_engine(f"sqlite:///{Path(path) / 'archive.db'}")
+            event.listen(engine, 'connect', configure_sqlite_connection)
+            try:
+                with engine.begin() as db:
+                    db.execute(text('CREATE TABLE snapshots (value INTEGER)'))
+                    db.execute(text('INSERT INTO snapshots VALUES (1)'))
+                with engine.begin() as writer:
+                    writer.execute(text('UPDATE snapshots SET value=2'))
+                    with engine.connect() as reader:
+                        self.assertEqual(reader.execute(text('PRAGMA journal_mode')).scalar_one(), 'wal')
+                        self.assertEqual(reader.execute(text('PRAGMA busy_timeout')).scalar_one(), 5000)
+                        self.assertEqual(reader.execute(text('SELECT value FROM snapshots')).scalar_one(), 1)
+                with engine.connect() as reader:
+                    self.assertEqual(reader.execute(text('SELECT value FROM snapshots')).scalar_one(), 2)
+            finally:
+                engine.dispose()
+
     def test_additive_upgrade_preserves_rows_and_is_idempotent(self):
         engine = create_engine('sqlite:///:memory:')
         with engine.begin() as connection:

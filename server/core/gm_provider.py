@@ -11,6 +11,7 @@ from dotenv import dotenv_values
 from .tq_provider import EXCHANGES, completed_weekly_bars
 from .contract_backtest import contract_choices
 from .bar_clock import BAR_END
+from .market_worker import request_scoped_worker
 
 ROOT = Path(__file__).resolve().parents[2]
 GM_PYTHON = ROOT / '.venv' / 'gm-runtime' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
@@ -61,18 +62,23 @@ def run_worker(request):
         raise ValueError('尚未配置掘金 Token，请在项目根目录 .env 设置 GM_TOKEN')
     if not GM_PYTHON.exists():
         raise ValueError('掘金 SDK 尚未安装，请运行 scripts/setup-gm.ps1')
+    command = [str(GM_PYTHON), str(ROOT / 'server/core/gm_worker.py')]
+    payload = {**request, 'token': token}
     try:
-        completed = subprocess.run([str(GM_PYTHON), str(ROOT / 'server/core/gm_worker.py')],
-            input=json.dumps({**request, 'token': token}), text=True, encoding='utf-8',
-            capture_output=True, timeout=120, env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
+        result = request_scoped_worker('gm', command, payload, timeout=120)
+        if result is None:
+            completed = subprocess.run(command, input=json.dumps(payload), text=True,
+                encoding='utf-8', capture_output=True, timeout=120,
+                env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
+            result = json.loads(completed.stdout)
+            if completed.returncode:
+                result.setdefault('error', '掘金取数失败')
     except subprocess.TimeoutExpired:
         raise ValueError('掘金取数超过 120 秒，请检查终端连接或缩短时间范围') from None
-    try:
-        result = json.loads(completed.stdout)
-    except (ValueError, TypeError):
+    except (OSError, EOFError, ValueError, TypeError):
         raise ValueError('掘金 SDK 启动失败，请检查终端及 SDK 安装') from None
-    if completed.returncode or 'error' in result:
-        raise ValueError(result.get('error', '掘金取数失败'))
+    if 'error' in result:
+        raise ValueError(result['error'])
     return result['rows']
 
 

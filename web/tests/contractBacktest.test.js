@@ -32,6 +32,18 @@ test('contract mode overrides manual dates and requests the actual contract', ()
     assert.equal(original.symbol, 'JM0');
 });
 
+test('an explicit contract end date changes only that contract cutoff', () => {
+    const request = { symbol: 'JM0', market_type: 'futures', start_date: '2020-01-01' };
+    for (const end of ['2026-02-20', '2026-05-08']) {
+        const result = applyContractBacktest({ ...request, contract_end_date: end }, '2605');
+        assert.equal(result.start_date, '2025-12-01');
+        assert.equal(result.end_date, end);
+        assert.equal(result.contract_end_date, end);
+    }
+    assert.throws(() => applyContractBacktest({ ...request, contract_end_date: '2025-11-30' }, '2605'), /早于开始日期/);
+    assert.throws(() => applyContractBacktest({ ...request, contract_end_date: '2026-02-30' }, '2605'), /格式无效/);
+});
+
 test('cleared contract leaves ordinary stock and futures requests unchanged', () => {
     for (const request of [{ symbol: 'JM0', market_type: 'futures' }, { symbol: 'sh600000', market_type: 'stock' }]) {
         assert.deepEqual(applyContractBacktest(request, undefined), request);

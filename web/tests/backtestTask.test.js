@@ -193,3 +193,64 @@ test('empty queue is rejected without erasing the previous result or becoming bu
     assert.equal(store.getSnapshot(), before);
     assert.equal(store.getSnapshot().loading, false);
 });
+
+test('streamed backtests checkpoint each result and keep failures in their original position', async () => {
+    const gate = deferred();
+    const checked = [];
+    const tasks = ['JM2605', 'JM2701', 'JM2705', 'RB2605', 'RB2701'].map(task);
+    const calls = [];
+    const stream = async function* (payloads) {
+        calls.push(payloads.map(payload => payload.symbol));
+        yield {index:0, success:true, data:{metrics:{net_profit:5}}};
+        await gate.promise;
+        yield {index:1, success:false, detail:'没有行情'};
+        yield {index:2, success:true, data:{}};
+        yield {index:3, success:true, data:{}};
+    };
+    const store = createBacktestTask(async payload => { calls.push(payload.symbol); return {}; }, Date.now,
+        {save: async state => checked.push(state.items.length)}, null, stream);
+    const finish = store.start({tasks});
+    await tick();
+    assert.equal(store.getSnapshot().activeRun.completed, 1);
+    assert.deepEqual(checked, [0, 1]);
+    gate.resolve();
+    await finish;
+    assert.deepEqual(calls, [['JM2605', 'JM2701', 'JM2705', 'RB2605'], 'RB2701']);
+    assert.deepEqual(checked, [0, 1, 2, 3, 4, 5]);
+    assert.deepEqual(store.getSnapshot().results.items.map(item => item.success), [true, false, true, true, true]);
+    assert.equal(store.getSnapshot().results.items[1].error, '没有行情');
+});
+
+test('an interrupted batch stream retries only missing items through the single endpoint', async () => {
+    const requested = [];
+    const queue = [task('JM2605'), task('JM2701'), task('JM2705')];
+    const store = createBacktestTask(async payload => { requested.push(payload.symbol); return {}; }, Date.now,
+        null, null, async function*() {
+            yield {index:0, success:true, data:{}};
+            throw new Error('connection closed');
+        });
+    await store.start({tasks: queue});
+    assert.deepEqual(requested, ['JM2701', 'JM2705']);
+    assert.equal(store.getSnapshot().results.summary.success, 3);
+});
+
+test('reloading a page lets the replacement queue retry instead of racing it', async () => {
+    const gate = deferred();
+    const requested = [];
+    const queue = [task('JM2605'), task('JM2701')];
+    const request = async payload => { requested.push(payload.symbol); return {}; };
+    let checkpoint;
+    const local = {load: async () => checkpoint, save: async value => { checkpoint = structuredClone(value); }};
+    const store = createBacktestTask(request, Date.now, local, null, async function*() {
+        yield {index:0, success:true, data:{}};
+        await gate.promise;
+        throw new Error('page unloaded');
+    });
+    const running = store.start({tasks: queue});
+    await tick();
+    store.closePage();
+    gate.resolve();
+    await running;
+    await createBacktestTask(request, Date.now, local).resume();
+    assert.deepEqual(requested, ['JM2701']);
+});

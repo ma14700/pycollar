@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Card, Form, Input, InputNumber, Select, Button, Row, Col, message, Alert, DatePicker, Tooltip, Divider } from 'antd';
+import React, { lazy, Suspense, useCallback, useState, useEffect, useRef } from 'react';
+import { Card, Form, Input, InputNumber, Select, Button, Row, Col, message, Alert, DatePicker, Tooltip, Divider, Skeleton } from 'antd';
 import { 
   SafetyCertificateOutlined, 
   PlayCircleOutlined,
@@ -13,16 +13,17 @@ import dayjs from 'dayjs';
 import ContractInfo from '../../components/ContractInfo';
 import { useBacktest } from '../../context/BacktestContext';
 import DataProviderSelect from '../../components/DataProviderSelect';
-import { contractWindow, applyContractBacktest, normalizeContractMonths, buildBacktestTargets, filterContractMonthOptions } from '../../utils/contractBacktest';
+import { applyContractBacktest, normalizeContractMonths, buildBacktestTargets } from '../../utils/contractBacktest';
 import BacktestLoading from '../../components/BacktestLoading';
-import ContractMonthLabel from '../../components/ContractMonthLabel';
 import { defaultTradingSymbol } from '../../utils/tradingDefaults';
-import { strategyParameterKeys, pickStrategyParameters, defaultStrategyParameters, buildStrategyParameters, isFixedMA144Strategy, isMA55144Strategy, OPTIMIZABLE_STRATEGIES } from '../../utils/backtestStrategies';
+import { strategyParameterKeys, pickStrategyParameters, defaultStrategyParameters, buildStrategyParameters, OPTIMIZABLE_STRATEGIES } from '../../utils/backtestStrategies';
 
-import SingleBacktestResult from './SingleBacktestResult';
-import BatchBacktestResult from './BatchBacktestResult';
 import StrategyConfigFields from './StrategyConfigFields';
+import BacktestContractFields from './BacktestContractFields';
+import { restoreBacktestContracts, useBacktestContracts } from './useBacktestContracts';
 
+const SingleBacktestResult = lazy(() => import('./SingleBacktestResult'));
+const BatchBacktestResult = lazy(() => import('./BatchBacktestResult'));
 const { Option } = Select;
 
 const BacktestPage = () => {
@@ -46,75 +47,80 @@ const BacktestPage = () => {
   ]);
   const [strategyType, setStrategyType] = useState(savedStrategyType || 'MA20MA55CrossoverStrategy');
   const [quoteInfo, setQuoteInfo] = useState(null);
-  const quoteRequestId = useRef(0);
+  const quoteController = useRef(null);
+  const initialDraft = useRef(savedFormValues);
   const [isFullScreen, setIsFullScreen] = useState(false);
   
   // Local cache for lists to avoid repeated API calls if we were to move this to context fully
   // For now, we fetch on mount if symbols is empty or just fetch every time to be safe
   const [futuresList, setFuturesList] = useState([]);
   const [stockList, setStockList] = useState([]);
-  const selectedProducts = Form.useWatch('symbol', form);
-  const selectedMarket = Form.useWatch('market_type', form) || 'futures';
-  const selectedProvider = Form.useWatch('data_provider', form) || (selectedMarket === 'stock' ? 'akshare' : 'tqsdk');
+  const contracts = useBacktestContracts(form);
+  const { market: selectedMarket, provider: selectedProvider } = contracts;
   const selectedSource = Form.useWatch('data_source', form) || 'main';
-  const contractMonths = normalizeContractMonths(Form.useWatch('contract_month', form));
-  const contractMode = selectedMarket === 'futures' && contractMonths.length > 0;
-  const singleProduct = Array.isArray(selectedProducts) && selectedProducts.length === 1 ? selectedProducts[0] : null;
-  const [contractOptions, setContractOptions] = useState([]);
-  const [contractsLoading, setContractsLoading] = useState(false);
-  const [contractsError, setContractsError] = useState('');
-  const [contractReload, setContractReload] = useState(0);
-  const contractCache = useRef(new Map());
-  const previousDateRange = useRef(defaultDateRange);
+  const contractMode = contracts.months.length > 0;
 
-  useEffect(() => {
-    let active = true;
-    setContractOptions([]);
-    setContractsError('');
-    if (selectedMarket !== 'futures' || !singleProduct) {
-        setContractsLoading(false);
-        return;
+  const cancelQuote = useCallback(() => quoteController.current?.abort(), []);
+  const fetchQuote = useCallback((symbol, overrides = {}) => {
+    cancelQuote();
+    setQuoteInfo(null);
+    let targetSymbol = Array.isArray(symbol) ? (symbol.length === 1 ? symbol[0] : null) : symbol;
+    if (!targetSymbol) return;
+    const marketType = form.getFieldValue('market_type') || 'futures';
+    let dataSource = overrides.data_source || form.getFieldValue('data_source') || 'main';
+    let dataProvider = overrides.data_provider || form.getFieldValue('data_provider') || (marketType === 'stock' ? 'akshare' : 'tqsdk');
+    const months = normalizeContractMonths(Object.hasOwn(overrides, 'contract_month') ? overrides.contract_month : form.getFieldValue('contract_month'));
+    if (months.length > 1) return;
+    if (months.length === 1 && marketType === 'futures') {
+        const specific = applyContractBacktest({ symbol: targetSymbol, market_type: marketType, data_provider: dataProvider }, months[0]);
+        targetSymbol = specific.symbol;
+        dataSource = specific.data_source;
+        dataProvider = specific.data_provider;
     }
-    const catalogProvider = selectedProvider === 'gm' ? 'gm' : 'tqsdk';
-    const cacheKey = `${catalogProvider}:${singleProduct}`;
-    const cached = contractCache.current.get(cacheKey);
-    if (cached) {
-        setContractOptions(cached);
-        setContractsLoading(false);
-        return;
-    }
-    setContractsLoading(true);
-    axios.get('/api/futures/contracts', { params: { symbol: singleProduct, data_provider: catalogProvider } })
-      .then(({ data }) => {
-        if (!active) return;
-        const options = data.contracts || [];
-        contractCache.current.set(cacheKey, options);
-        setContractOptions(options);
+    const controller = new AbortController();
+    quoteController.current = controller;
+    axios.get('/api/quote/latest', { signal: controller.signal,
+        params: { symbol: targetSymbol, market_type: marketType, data_source: dataSource, data_provider: dataProvider } })
+      .then(res => {
+        if (!controller.signal.aborted) setQuoteInfo(res.data);
       })
-      .catch(error => { if (active) setContractsError(error.response?.data?.detail || '加载合约失败，请重试'); })
-      .finally(() => { if (active) setContractsLoading(false); });
-    return () => { active = false; };
-  }, [singleProduct, selectedMarket, selectedProvider, contractReload]);
+      .catch(err => {
+        if (!controller.signal.aborted) console.error('Failed to fetch quote', err);
+      });
+  }, [cancelQuote, form]);
+
+  const switchSymbols = useCallback((marketType, list) => {
+    setSymbols(list || []);
+
+    if (list && list.length > 0) {
+      const defaultSymbol = defaultTradingSymbol(list, marketType);
+
+      // 默认选中一个，作为数组
+      form.setFieldsValue({
+        symbol: [defaultSymbol.code],
+        contract_multiplier: defaultSymbol.multiplier
+      });
+      fetchQuote(defaultSymbol.code);
+    } else {
+      form.setFieldsValue({ symbol: [] });
+      fetchQuote(null);
+    }
+  }, [fetchQuote, form, setSymbols]);
 
   // Fetch symbols on mount
   useEffect(() => {
     let active = true;
     // Restore the submitted form immediately, even while catalog requests are pending.
-    if (savedFormValues) {
-        const marketType = savedFormValues.market_type || 'futures';
-        const initialValues = { ...savedFormValues,
-            date_range: savedFormValues.date_range === undefined ? defaultDateRange : savedFormValues.date_range,
-            entry_delay_bars: savedFormValues.entry_delay_bars ?? 0,
-            exit_delay_bars: savedFormValues.exit_delay_bars ?? 0,
-            data_provider: savedFormValues.data_provider || (marketType === 'stock' ? 'akshare' : 'tqsdk') };
+    const draft = initialDraft.current;
+    if (draft) {
+        const marketType = draft.market_type || 'futures';
+        const initialValues = { ...draft,
+            date_range: draft.date_range === undefined ? defaultDateRange : draft.date_range,
+            entry_delay_bars: draft.entry_delay_bars ?? 0,
+            exit_delay_bars: draft.exit_delay_bars ?? 0,
+            data_provider: draft.data_provider || (marketType === 'stock' ? 'akshare' : 'tqsdk') };
         if (initialValues.symbol && !Array.isArray(initialValues.symbol)) initialValues.symbol = [initialValues.symbol];
-        initialValues.contract_month = marketType === 'futures' ? normalizeContractMonths(initialValues.contract_month) : [];
-        if (initialValues.contract_month.length) {
-            const window = contractWindow(initialValues.contract_month[0]);
-            initialValues.date_range = initialValues.contract_month.length === 1 ? [dayjs(window.start_date), dayjs(window.end_date)] : null;
-            initialValues.data_provider = initialValues.data_provider === 'gm' ? 'gm' : 'tqsdk';
-            initialValues.data_source = 'main';
-        }
+        Object.assign(initialValues, restoreBacktestContracts(initialValues, marketType, defaultDateRange));
         form.setFieldsValue(initialValues);
     } else {
         form.setFieldsValue({ market_type: 'futures', period: '60', initial_cash: 1000000 });
@@ -135,7 +141,7 @@ const BacktestPage = () => {
         
         const currentValues = form.getFieldsValue(true);
         const marketType = currentValues.market_type || 'futures';
-        if (savedFormValues || currentValues.symbol?.length) {
+        if (draft || currentValues.symbol?.length) {
             const list = marketType === 'stock' ? sList : fList;
             setSymbols(list || []);
             // 强制刷新 multiplier (防止保存的旧值有误)
@@ -148,7 +154,7 @@ const BacktestPage = () => {
             fetchQuote(currentValues.symbol);
         } else {
             // Initialize with futures
-            switchSymbols(marketType, fList, sList);
+            switchSymbols(marketType, marketType === 'stock' ? sList : fList);
         }
       } catch (err) {
         if (!active) return;
@@ -158,76 +164,17 @@ const BacktestPage = () => {
     };
     fetchData();
     
-    return () => { active = false; ++quoteRequestId.current; };
-  }, []);
+    return () => { active = false; cancelQuote(); };
+  }, [cancelQuote, defaultDateRange, fetchQuote, form, setSymbols, switchSymbols]);
 
-  const switchSymbols = (marketType, fList = futuresList, sList = stockList) => {
-    const list = marketType === 'stock' ? sList : fList;
-    setSymbols(list || []);
-    
-    if (list && list.length > 0) {
-      const defaultSymbol = defaultTradingSymbol(list, marketType);
-      
-      // 默认选中一个，作为数组
-      form.setFieldsValue({ 
-        symbol: [defaultSymbol.code],
-        contract_multiplier: defaultSymbol.multiplier
-      });
-      fetchQuote(defaultSymbol.code);
-    } else {
-      form.setFieldsValue({ symbol: [] });
-      setQuoteInfo(null);
-    }
-  };
-
-  const fetchQuote = (symbol, overrides = {}) => {
-    const requestId = ++quoteRequestId.current;
-    setQuoteInfo(null);
-    let targetSymbol = Array.isArray(symbol) ? (symbol.length === 1 ? symbol[0] : null) : symbol;
-    if (!targetSymbol) return;
-    const marketType = form.getFieldValue('market_type') || 'futures';
-    let dataSource = overrides.data_source || form.getFieldValue('data_source') || 'main';
-    let dataProvider = overrides.data_provider || form.getFieldValue('data_provider') || (marketType === 'stock' ? 'akshare' : 'tqsdk');
-    const months = normalizeContractMonths(Object.hasOwn(overrides, 'contract_month') ? overrides.contract_month : form.getFieldValue('contract_month'));
-    if (months.length > 1) return;
-    if (months.length === 1 && marketType === 'futures') {
-        const specific = applyContractBacktest({ symbol: targetSymbol, market_type: marketType, data_provider: dataProvider }, months[0]);
-        targetSymbol = specific.symbol;
-        dataSource = specific.data_source;
-        dataProvider = specific.data_provider;
-    }
-    axios.get('/api/quote/latest', { params: { symbol: targetSymbol, market_type: marketType, data_source: dataSource, data_provider: dataProvider } })
-      .then(res => {
-        if (requestId === quoteRequestId.current) setQuoteInfo(res.data);
-      })
-      .catch(err => {
-        console.error("Failed to fetch quote", err);
-        if (requestId === quoteRequestId.current) setQuoteInfo(null);
-      });
-  };
-
-  const clearContract = () => {
-    if (normalizeContractMonths(form.getFieldValue('contract_month')).length) {
-        form.setFieldsValue({ contract_month: [], date_range: previousDateRange.current });
-    }
-  };
-
-  const onContractChange = (selection) => {
-    const months = normalizeContractMonths(selection);
-    if (months.length) {
-        if (!contractMonths.length) previousDateRange.current = form.getFieldValue('date_range');
-        const window = contractWindow(months[0]);
-        form.setFieldsValue({ contract_month: months, data_provider: form.getFieldValue('data_provider') === 'gm' ? 'gm' : 'tqsdk', data_source: 'main',
-            date_range: months.length === 1 ? [dayjs(window.start_date), dayjs(window.end_date)] : null });
-    } else {
-        form.setFieldsValue({ contract_month: [], date_range: previousDateRange.current });
-    }
-    setSavedFormValues(form.getFieldsValue());
+  const onContractChange = selection => {
+    const months = contracts.change(selection);
+    setSavedFormValues(form.getFieldsValue(true));
     fetchQuote(form.getFieldValue('symbol'), { contract_month: months });
   };
 
   const onSymbolChange = (value) => {
-    clearContract();
+    contracts.clear();
     // value 是数组
     if (Array.isArray(value) && value.length > 0) {
         // 取最后一个选中的作为参考来设置乘数
@@ -295,11 +242,13 @@ const BacktestPage = () => {
                   strategy_name: name, strategy_params: { ...params, contract_multiplier: symbolObj?.multiplier || values.contract_multiplier || 1 },
                   initial_cash: Number(values.initial_cash || 1000000), auto_optimize: OPTIMIZABLE_STRATEGIES.has(name) && autoOptimize,
               };
-              if (values.date_range?.length === 2) {
-                  payload.start_date = values.date_range[0].format('YYYY-MM-DD');
-                  payload.end_date = values.date_range[1].format('YYYY-MM-DD');
+              if (target.contract_month) {
+                  const endDate = values.contract_end_dates?.[target.contract_month];
+                  payload = applyContractBacktest({ ...payload, contract_end_date: endDate?.format('YYYY-MM-DD') }, target.contract_month);
+              } else if (values.date_range?.length === 2) {
+                  payload.start_date = values.date_range[0]?.format('YYYY-MM-DD');
+                  payload.end_date = values.date_range[1]?.format('YYYY-MM-DD');
               }
-              payload = applyContractBacktest(payload, target.contract_month);
               return { payload, symbolName: symbolObj?.name };
       }));
       setCurrentParams(tasks[0].payload.strategy_params);
@@ -360,14 +309,14 @@ const BacktestPage = () => {
                 }}>
                 <Form.Item name="market_type" label="市场类型">
                     <Select onChange={(val) => {
-                        clearContract();
+                        contracts.clear();
                         form.setFieldsValue({ symbol: undefined });
                         if (val === 'stock') {
                             form.setFieldsValue({ data_source: 'main', data_provider: 'akshare' });
                         } else {
                             form.setFieldsValue({ data_provider: 'tqsdk' });
                         }
-                        switchSymbols(val);
+                        switchSymbols(val, val === 'stock' ? stockList : futuresList);
                         setSavedFormValues(form.getFieldsValue());
                     }}>
                     <Option value="futures">期货</Option>
@@ -403,7 +352,7 @@ const BacktestPage = () => {
                 </Form.Item>
 
                 <Form.Item noStyle shouldUpdate={(prev, curr) => prev.market_type !== curr.market_type}>
-                    {({ getFieldValue }) => {
+                    {() => {
                         return (
                             <Form.Item name="symbol" label={`交易品种 (共${symbols.length}个)`} rules={[{ required: true }]}>
                                     <Select 
@@ -428,22 +377,8 @@ const BacktestPage = () => {
                     }}
                 </Form.Item>
 
-                {selectedMarket === 'futures' && <Form.Item name="contract_month" htmlFor={null}
-                    label={<ContractMonthLabel />}
-                    extra={!singleProduct ? '先选择一个交易品种，再选择具体合约。' : contractsError ? <span style={{ color: '#ff4d4f' }}>{contractsError} <Button type="link" size="small" onClick={() => { contractCache.current.delete(`${selectedProvider === 'gm' ? 'gm' : 'tqsdk'}:${singleProduct}`); setContractReload(value => value + 1); }}>重试</Button></span> : '具体合约使用天勤或掘金行情；清空后恢复原有品种回测。'}>
-                    <Select mode="multiple" maxTagCount="responsive" allowClear showSearch optionFilterProp="label" placeholder="可选择多个合约，如 2605、2701"
-                        disabled={!singleProduct || loading} loading={contractsLoading} options={filterContractMonthOptions(contractOptions, only159Contracts)}
-                        notFoundContent={contractsLoading ? '加载合约中…' : contractsError ? '合约加载失败' : '暂无可用合约'}
-                        onChange={onContractChange} />
-                </Form.Item>}
-                {contractMode && <Alert type="info" showIcon style={{ marginBottom: 16 }}
-                    message={`已选择 ${contractMonths.length} 个具体合约，将分别生成回测结果`}
-                    description={<><div>各合约时间范围独立锁定，仅回测已有行情。</div>
-                        <div style={{ maxHeight: 160, overflowY: 'auto', marginTop: 8 }}>
-                            {contractMonths.map(month => { const window = contractWindow(month); return <div key={month} style={{ marginTop: 4 }}>
-                                <strong>{singleProduct?.replace(/0$/, '')}{month}</strong>：{window.start_date} ～ {window.end_date}
-                            </div>; })}
-                        </div></>} />}
+                <BacktestContractFields contracts={contracts} disabled={loading}
+                    only159Contracts={only159Contracts} onChange={onContractChange} />
 
                 <ContractInfo 
                     form={form} 
@@ -473,8 +408,8 @@ const BacktestPage = () => {
                         </Select>
                     </Form.Item>
 
-                    <Form.Item label="时间范围" name="date_range">
-                        <DatePicker.RangePicker disabled={contractMode} placeholder={contractMonths.length > 1 ? ['各合约独立开始日期', '各合约独立结束日期'] : undefined} style={{ width: '100%' }} />
+                    <Form.Item label="时间范围" name="date_range" hidden={contractMode}>
+                        <DatePicker.RangePicker style={{ width: '100%' }} />
                     </Form.Item>
 
                     <Row gutter={12}>
@@ -536,7 +471,7 @@ const BacktestPage = () => {
             {loading && activeRun ? <BacktestLoading run={activeRun} /> : runError ? (
                 <Alert type="error" showIcon message="回测失败" description={runError} />
             ) : results ? (
-                results.isBatch ? (
+                <Suspense fallback={<Skeleton active />}>{results.isBatch ? (
                     <BatchBacktestResult
                         results={results}
                         symbols={symbols}
@@ -545,7 +480,7 @@ const BacktestPage = () => {
                     />
                 ) : (
                     <SingleBacktestResult results={results} />
-                )
+                )}</Suspense>
             ) : (
                 <div style={{ 
                     height: '100%', 
@@ -569,7 +504,7 @@ const BacktestPage = () => {
                         </div>
                         <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 8 }}>策略回测可视化工作台</div>
                         <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: 20 }}>
-                            支持多品种 × 多策略组合回测、具体合约窗口锁定、水下回撤分析及 K 线信号标注。请在左侧完成配置后点击「开始回测」。
+                            支持多品种 × 多策略组合回测、具体合约日期设置、水下回撤分析及 K 线信号标注。请在左侧完成配置后点击「开始回测」。
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'center', gap: 16, fontSize: 12, color: 'var(--text-muted)', flexWrap: 'wrap' }}>
                             <span><DashboardOutlined style={{ marginRight: 4, color: 'var(--brand)' }} />多维绩效</span>

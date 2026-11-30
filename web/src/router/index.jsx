@@ -1,18 +1,20 @@
-import React from 'react';
+import React, { lazy } from 'react';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import MainLayout from '../layouts/MainLayout';
-import BacktestPage from '../pages/Backtest';
-import EditorPage from '../pages/Editor';
-import LogsPage from '../pages/Logs';
-import HistoryPage from '../pages/History';
-import TomorrowStrategyPage from '../pages/TomorrowStrategy';
-import CandleComparePage from '../pages/CandleCompare';
-import CandleAssistPage from '../pages/CandleAssist';
-import SimulationHistoryPage, { SimulationHistoryDetailPage } from '../pages/SimulationHistory';
-import RecentNewsPage from '../pages/RecentNews';
-import SymbolScanPage from '../pages/SymbolScan';
-import AGradeBacktestPage from '../pages/AGradeBacktest';
-import BacktestNotesPage from '../pages/BacktestNotes';
+
+const BacktestPage = lazy(() => import('../pages/Backtest'));
+const EditorPage = lazy(() => import('../pages/Editor'));
+const LogsPage = lazy(() => import('../pages/Logs'));
+const HistoryPage = lazy(() => import('../pages/History'));
+const TomorrowStrategyPage = lazy(() => import('../pages/TomorrowStrategy'));
+const CandleComparePage = lazy(() => import('../pages/CandleCompare'));
+const CandleAssistPage = lazy(() => import('../pages/CandleAssist'));
+const SimulationHistoryPage = lazy(() => import('../pages/SimulationHistory'));
+const SimulationHistoryDetailPage = lazy(() => import('../pages/SimulationHistory').then(module => ({ default: module.SimulationHistoryDetailPage })));
+const RecentNewsPage = lazy(() => import('../pages/RecentNews'));
+const SymbolScanPage = lazy(() => import('../pages/SymbolScan'));
+const AGradeBacktestPage = lazy(() => import('../pages/AGradeBacktest'));
+const BacktestNotesPage = lazy(() => import('../pages/BacktestNotes'));
 
 const router = createBrowserRouter([
   {

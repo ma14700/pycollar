@@ -157,3 +157,11 @@
     display: none;
   }
 }
+.app-page-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 160px;
+  color: var(--text-secondary);
+}

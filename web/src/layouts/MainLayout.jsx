@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Button, Layout, Menu, Tooltip } from 'antd';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
+import { Button, Layout, Menu, Spin, Tooltip } from 'antd';
 import {
   BulbOutlined,
   CheckCircleOutlined,
@@ -24,10 +24,14 @@ import {
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useBacktest } from '../context/BacktestContext';
 import { useTheme } from '../context/ThemeContext';
-import SimulatedMarketPage from '../pages/SimulatedMarket';
 import './MainLayout.css';
 
 const { Header, Content, Sider } = Layout;
+const SimulatedMarketPage = lazy(() => import('../pages/SimulatedMarket'));
+
+function LoadingPage() {
+  return <div className="app-page-loading" role="status"><Spin size="small" />正在加载页面</div>;
+}
 
 const ROUTE_META = {
   '/backtest': { key: '/backtest', label: '策略回测' },
@@ -188,9 +192,11 @@ const MainLayout = () => {
         </Sider>
         <Content className="app-content">
           {(simulationVisited || simulationActive) && <div hidden={!simulationActive}>
-            <SimulatedMarketPage active={simulationActive} />
+            <Suspense fallback={<LoadingPage />}>
+              <SimulatedMarketPage active={simulationActive} />
+            </Suspense>
           </div>}
-          {!simulationActive && <Outlet />}
+          {!simulationActive && <Suspense fallback={<LoadingPage />}><Outlet /></Suspense>}
         </Content>
       </Layout>
     </Layout>

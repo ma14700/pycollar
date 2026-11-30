@@ -34,7 +34,7 @@ const BacktestLoading = ({ run }) => {
     const unit = run.unit || '品种';
     const percent = run.total ? Math.round(run.completed / run.total * 100) : 0;
     const period = run.period === 'daily' ? '日线' : run.period === 'weekly' ? '周线' : `${run.period} 分钟`;
-    const provider = run.provider === 'tqsdk' ? '天勤行情' : '原有行情';
+    const provider = { tqsdk: '天勤行情', gm: '掘金量化' }[run.provider] || '原有行情';
     const strategy = strategyLabels[run.strategy] || run.strategy;
 
     return <section className="backtest-wait" aria-busy="true" aria-label="策略回测执行中">

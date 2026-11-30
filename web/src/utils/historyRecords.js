@@ -23,7 +23,7 @@ export async function loadArchivePage(request, options, signal) {
 export async function loadHistoryRecords(request, signal) {
     const items = [];
     let cursor;
-    do {
+    while (true) {
         signal?.throwIfAborted();
         const { data } = await request('/api/backtest/history', { params: { cursor, limit: 200 }, signal });
         if (!Array.isArray(data.items)) throw new Error('历史记录响应格式无效');
@@ -34,5 +34,5 @@ export async function loadHistoryRecords(request, signal) {
             throw new Error('历史记录分页游标无效');
         }
         cursor = next;
-    } while (true);
+    }
 }

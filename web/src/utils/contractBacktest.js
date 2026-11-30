@@ -21,8 +21,18 @@ export function applyContractBacktest(request, month) {
     if (request.market_type !== 'futures') throw new Error('具体合约回测仅适用于期货');
     const match = /^([A-Za-z]+)(0|\d{4})$/.exec(request.symbol);
     if (!match || !['0', month].includes(match[2])) throw new Error('交易品种与合约月份不一致');
+    const window = contractWindow(month);
+    const endDate = request.contract_end_date;
+    if (endDate != null) {
+        const date = new Date(`${endDate}T00:00:00Z`);
+        if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== endDate) {
+            throw new Error('合约结束日期格式无效，请使用 YYYY-MM-DD');
+        }
+        if (endDate < window.start_date) throw new Error(`合约结束日期不能早于开始日期 ${window.start_date}`);
+        window.end_date = endDate;
+    }
     return {
-        ...request, ...contractWindow(month), symbol: `${match[1].toUpperCase()}${month}`,
+        ...request, ...window, symbol: `${match[1].toUpperCase()}${month}`,
         data_provider: request.data_provider === 'gm' ? 'gm' : 'tqsdk', data_source: 'main',
     };
 }

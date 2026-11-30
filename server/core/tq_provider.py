@@ -12,6 +12,7 @@ import numpy as np
 from dotenv import dotenv_values
 from .contract_backtest import contract_choices
 from .market_cache import MarketCache, is_contract
+from .market_worker import request_scoped_worker
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SERIES_LENGTH = 10000
@@ -98,21 +99,23 @@ def run_worker(request):
         raise ValueError("尚未配置天勤账号，请在项目根目录 .env 中填写 TQ_USERNAME 和 TQ_PASSWORD")
     if importlib.util.find_spec("tqsdk") is None:
         raise ValueError("尚未安装 TqSdk，请安装 server/requirements.txt 中的依赖")
+    command = [sys.executable, '-m', 'core.tq_worker']
+    cwd = PROJECT_ROOT / 'server'
     try:
-        completed = subprocess.run(
-            [sys.executable, "-m", "core.tq_worker"], input=json.dumps(request),
-            cwd=PROJECT_ROOT / "server", capture_output=True, text=True,
-            encoding="utf-8", timeout=60,
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-        )
+        result = request_scoped_worker('tqsdk', command, request, cwd=cwd, timeout=60)
+        if result is None:
+            completed = subprocess.run(command, input=json.dumps(request), cwd=cwd,
+                capture_output=True, text=True, encoding='utf-8', timeout=60,
+                env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
+            result = json.loads(completed.stdout)
+            if completed.returncode:
+                result.setdefault('error', '天勤数据获取失败')
     except subprocess.TimeoutExpired:
         raise ValueError("天勤连接或取数超过 60 秒，请检查网络和账号权限") from None
-    try:
-        result = json.loads(completed.stdout)
-    except (ValueError, TypeError):
+    except (OSError, EOFError, ValueError, TypeError):
         raise ValueError("天勤连接失败，请检查本机 SDK 和账号配置") from None
-    if completed.returncode or "error" in result:
-        raise ValueError(result.get("error", "天勤数据获取失败"))
+    if 'error' in result:
+        raise ValueError(result['error'])
     return result
 
 

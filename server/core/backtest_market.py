@@ -42,7 +42,7 @@ def prepare_market(fetch, *, symbol, period, market_type, data_provider, data_so
                  required_start_date=start_date, **options)
     if bars is None or bars.empty:
         raise ValueError('未找到该品种的数据，请检查代码或日期范围')
-    bars = bars.copy()
+    bars = bars.copy(deep=False)
     bars.index = beijing_index(bars.index)
     bars = bars.sort_index()
     if bars.index.hasnans or bars.index.has_duplicates:
