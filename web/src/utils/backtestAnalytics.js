@@ -17,7 +17,7 @@ export const valueColor = value => finiteNumber(value) === null || Number(value)
 function savedTimestamp(value) {
     if (!value) return null;
     const raw = String(value).replace(' ', 'T');
-    const timestamp = Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? raw : `${raw}Z`);
+    const timestamp = Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? raw : `${raw}+08:00`);
     return Number.isFinite(timestamp) ? timestamp : null;
 }
 

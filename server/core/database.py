@@ -3,6 +3,7 @@ from sqlalchemy.orm import declarative_base
 from sqlalchemy.orm import sessionmaker
 import datetime
 import os
+from zoneinfo import ZoneInfo
 
 # 数据库文件路径
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "quant.db")
@@ -15,11 +16,14 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 Base = declarative_base()
 
+def archive_timestamp():
+    return datetime.datetime.now(ZoneInfo('Asia/Shanghai')).replace(tzinfo=None)
+
 class BacktestRecord(Base):
     __tablename__ = "backtest_records"
 
     id = Column(Integer, primary_key=True, index=True)
-    timestamp = Column(DateTime, default=datetime.datetime.now)
+    timestamp = Column(DateTime, default=archive_timestamp)
     symbol = Column(String, index=True)
     period = Column(String)
     strategy_name = Column(String, default="TrendFollowingStrategy")

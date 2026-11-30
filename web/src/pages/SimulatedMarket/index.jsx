@@ -1,7 +1,7 @@
 import React, {useCallback, useEffect, useId, useMemo, useRef, useState} from 'react';
 import {Alert, Button, Card, Col, DatePicker, Empty, Form, InputNumber, message, Popover, Row, Select, Space, Table, Tag, Typography} from 'antd';
 import {CloseOutlined, PlayCircleOutlined, PauseCircleOutlined, StepBackwardOutlined, StepForwardOutlined, ReloadOutlined, FundViewOutlined, SaveOutlined, FormOutlined} from '@ant-design/icons';
-import {Link} from 'react-router-dom';
+import {Link, useSearchParams} from 'react-router-dom';
 import ReactECharts from 'echarts-for-react';
 import dayjs from 'dayjs';
 import api from '../../utils/api.js';
@@ -13,9 +13,10 @@ import {contractWindow, filterContractMonthOptions} from '../../utils/contractBa
 import {accountView, addPosition, applyStopLoss, closePosition, MAX_POSITION_LOTS, newAccount, openPosition, positionAtTime, simulationActionLabel, unrealizedPnl, updatePositionStop} from '../../utils/simulatedTrading';
 import {buildReplayDaily,buildReplayHourly,buildWeightedReplayWeekly,candleRange,movingAverage,replayRangeAverage} from '../../utils/replayDaily';
 import {calculateDkx} from '../../utils/dkx';
-import {replayRequestSelection} from '../../utils/replaySettings';
+import {replayCheckpointKey, replayRequestSelection, restoreReplayCheckpoint} from '../../utils/replaySettings';
 import {captureNoteChart} from '../../utils/replayNoteCharts';
 import {ReplayNoteDrawer} from '../BacktestNotes/ReplayNote';
+import {useSimulationSession} from './useSimulationSession';
 import './SimulatedMarket.css';
 
 const money = value => Number.isFinite(value) ? value.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2}) : '—';
@@ -308,6 +309,19 @@ function SynchronizedCandleCard({data,period='daily',sourceMinutes='60',loading,
 
 export default function SimulatedMarketPage({active=true}) {
     const [form]=Form.useForm();
+    const [search,setSearch]=useSearchParams();
+    const explicitRecord=active ? search.get('resume') : null;
+    const activeRef=useRef(active);
+    useEffect(()=>{activeRef.current=active;},[active]);
+    const previousRecord=useRef(explicitRecord);
+    const savedInPath=useRef(null);
+    const resumeRequest=useRef(null);
+    const [resumeId,setResumeId]=useState(()=>{
+        if (explicitRecord) return explicitRecord;
+        try { return sessionStorage.getItem(replayCheckpointKey); } catch { return null; }
+    });
+    const [resumeAttempt,setResumeAttempt]=useState(0);
+    const [resumeError,setResumeError]=useState('');
     const [symbols,setSymbols]=useState([]), [contracts,setContracts]=useState([]), [catalogError,setCatalogError]=useState('');
     const [contractError,setContractError]=useState(''), [contractsLoading,setContractsLoading]=useState(false);
     const [contractReload,setContractReload]=useState(0);
@@ -315,6 +329,12 @@ export default function SimulatedMarketPage({active=true}) {
     const [loading,setLoading]=useState(false), [market,setMarket]=useState(null);
     const [mainLegend,setMainLegend]=useState(defaultReplayLegend);
     const [replay,setReplay]=useState({cursor:0,account:null});
+    const replayRef=useRef(replay);
+    const updateReplay=useCallback(update=>{
+        const next=update(replayRef.current);
+        replayRef.current=next;
+        setReplay(next);
+    },[]);
     const {cursor,account}=replay;
     const [quickPanel,setQuickPanel]=useState(null);
     const [reviewCursor,setReviewCursor]=useState(null);
@@ -322,14 +342,13 @@ export default function SimulatedMarketPage({active=true}) {
     const [daily,setDaily]=useState(null), [dailyLoading,setDailyLoading]=useState(false), [dailyError,setDailyError]=useState('');
     const [weeklyReference,setWeeklyReference]=useState(null);
     const weeklyRequest=useRef(null);
-    const [playing,setPlaying]=useState(false), [lots,setLots]=useState(1), [speed,setSpeed]=useState(1500), [session,setSession]=useState(null);
+    const [playing,setPlaying]=useState(false), [lots,setLots]=useState(1), [speed,setSpeed]=useState(1500);
     const [stopDraft,setStopDraft]=useState(null);
     const [stopLotsDraft,setStopLotsDraft]=useState(null);
     const product=Form.useWatch('symbol',form), contract=Form.useWatch('contract_month',form), provider=Form.useWatch('data_provider',form), mode=Form.useWatch('data_source_mode',form)||'contract', controller=useRef(null);
     const replayPeriod=Form.useWatch('period',form) || '60';
     const previousProduct=useRef(), previousStart=useRef(null);
-    const revision=useRef(0);
-    const [savedSnapshot,setSavedSnapshot]=useState(null), [saving,setSaving]=useState(false), [saveError,setSaveError]=useState('');
+    const {session,savedSnapshot,saving,saveError,saveConflict,startSession,restoreSession,saveSession,invalidateSave}=useSimulationSession();
     const contractRange=mode==='contract' && contract ? contractWindow(contract) : null;
     const contractProvider=provider==='gm'?'gm':'tqsdk';
     const changeContract = value => {
@@ -345,7 +364,7 @@ export default function SimulatedMarketPage({active=true}) {
         if(value!=='contract' && contract){form.setFieldsValue({contract_month:undefined,start_date:previousStart.current || form.getFieldValue('start_date')});previousStart.current=null;}
     };
     useEffect(()=>{const cancel=new AbortController(); api.get('/api/symbols',{params:{market_type:'futures'},signal:cancel.signal}).then(({data})=>{
-        const list=data.futures||[];setSymbols(list);form.setFieldValue('symbol',defaultTradingSymbol(list)?.code);
+        const list=data.futures||[];setSymbols(list);if(!form.getFieldValue('symbol')) form.setFieldValue('symbol',defaultTradingSymbol(list)?.code);
     }).catch(error=>{if(!api.isCancel(error)) setCatalogError('交易品种加载失败，请刷新页面重试');});return()=>{cancel.abort();controller.current?.abort();};},[form]);
     useEffect(()=>{
         if(previousProduct.current !== product){
@@ -375,7 +394,7 @@ export default function SimulatedMarketPage({active=true}) {
     },[product,mode,contractProvider,contractReload]);
     const atEnd=market&&cursor>=market.dates.length-1;
     const advanceReplay = useCallback(()=>{
-        setReplay(current=>{
+        updateReplay(current=>{
             const next=current.cursor+1;
             if (next>=market.dates.length) return current;
             const account=applyStopLoss(current.account,market.ohlc[next],{
@@ -383,14 +402,17 @@ export default function SimulatedMarketPage({active=true}) {
             });
             return {cursor:next,account};
         });
-    },[market,session]);
+    },[market,session,updateReplay]);
     useEffect(()=>{
         if (!playing || !market) return;
         if (atEnd) {
             setPlaying(false);
             return;
         }
-        const timer=setTimeout(advanceReplay,speed);
+        const scheduledReplay=replayRef.current;
+        const timer=setTimeout(()=>{
+            if (replayRef.current===scheduledReplay) advanceReplay();
+        },speed);
         return ()=>clearTimeout(timer);
     },[playing,market,atEnd,cursor,advanceReplay,speed]);
     const position=account?.position;
@@ -398,23 +420,21 @@ export default function SimulatedMarketPage({active=true}) {
     const latestOrder=account?.orders[0];
     const stopFilled=latestOrder?.stopPrice!=null ? latestOrder : null;
     useEffect(()=>{
-        if (!hasPosition || stopFilled) {
-            setStopDraft(null);
-            setStopLotsDraft(null);
-        }
+        setStopDraft(position?.stopPrice ?? null);
+        setStopLotsDraft(position?.stopLots ?? null);
         if (!hasPosition) {
             setLots(1);
             setQuickPanel(current=>current==='stop'?null:current);
         }
-    },[hasPosition,stopFilled]);
-    const loadDaily = (symbol, startDate, dataProvider, dataSource, cancel) => {
+    },[hasPosition,position?.stopPrice,position?.stopLots]);
+    const loadDaily = useCallback((symbol, startDate, dataProvider, dataSource, cancel) => {
         setDaily(null);setDailyError('');setDailyLoading(true);
         api.post('/api/simulated-market/daily',{symbol,start_date:startDate,data_provider:dataProvider,data_source:dataSource},{signal:cancel.signal})
             .then(({data})=>{if(controller.current===cancel && !cancel.signal.aborted)setDaily(data);})
             .catch(error=>{if(controller.current===cancel && !api.isCancel(error))setDailyError(error.response?.data?.detail || '日线加载失败，请重试');})
             .finally(()=>{if(controller.current===cancel)setDailyLoading(false);});
-    };
-    const loadWeeklyReference = (settings,startDate,cancel) => {
+    },[]);
+    const loadWeeklyReference = useCallback((settings,startDate,cancel) => {
         const provider=settings.data_provider==='akshare'?'tqsdk':settings.data_provider;
         const params={symbol:settings.product,start_date:startDate,data_provider:provider,data_source:'weighted'};
         const request={};
@@ -431,18 +451,96 @@ export default function SimulatedMarketPage({active=true}) {
         api.post('/api/simulated-market',{...params,period:settings.period,synthesize_60:settings.synthesize_60},{signal:cancel.signal})
             .then(({data})=>update({market:data,intradayLoading:false}))
             .catch(error=>update({intradayLoading:false,intradayError:error.response?.data?.detail || '加权分时行情加载失败，请重试'}));
-    };
+    },[]);
+    const loadReferences = useCallback((settings,startDate,cancel) => {
+        loadDaily(settings.symbol,startDate,settings.data_provider,settings.data_source,cancel);
+        if (settings.data_source==='weighted') setWeeklyReference(null);
+        else loadWeeklyReference(settings,startDate,cancel);
+    },[loadDaily,loadWeeklyReference]);
+    const resetControls=useCallback(()=>{
+        setPlaying(false);setQuickPanel(null);setReviewCursor(null);setNoteSnapshot(null);
+        setStopDraft(null);setStopLotsDraft(null);setLots(1);
+    },[]);
+    useEffect(()=>{
+        if (!active || previousRecord.current===explicitRecord) return;
+        previousRecord.current=explicitRecord;
+        if (savedInPath.current && savedInPath.current===explicitRecord) {
+            savedInPath.current=null;
+            return;
+        }
+        savedInPath.current=null;
+        if (!explicitRecord || (resumeId===explicitRecord && resumeRequest.current)) return;
+        if (resumeRequest.current) {
+            resumeRequest.current.abort();
+            if (controller.current===resumeRequest.current) setLoading(false);
+        }
+        setResumeError('');
+        setResumeId(explicitRecord===session?.id?null:explicitRecord);
+    },[active,explicitRecord,resumeId,session?.id]);
+    useEffect(()=>{
+        if (!resumeId) return;
+        const cancel=new AbortController();
+        controller.current?.abort();controller.current=cancel;
+        resumeRequest.current=cancel;
+        invalidateSave();
+        setPlaying(false);setLoading(true);setResumeError('');
+        (async()=>{
+            try {
+                const {data:record}=await api.get(`/api/simulation-records/${encodeURIComponent(resumeId)}`,{signal:cancel.signal});
+                const saved=record.snapshot;
+                const period=saved.period ?? '60';
+                const data_source=saved.data_source ?? 'main';
+                const synthesize_60=period==='60' && Boolean(saved.synthesize_60);
+                const {data}=await api.post('/api/simulated-market',{
+                    symbol:saved.symbol,start_date:saved.start_date.slice(0,10),
+                    data_provider:saved.data_provider,data_source,period,synthesize_60,
+                },{signal:cancel.signal});
+                if(cancel.signal.aborted) return;
+                const restored=restoreReplayCheckpoint(data,saved);
+                const month=saved.symbol.match(/([0-9]{4})$/)?.[1];
+                const baseSymbol=month ? saved.symbol.slice(0,-4)+'0' : saved.symbol;
+                previousProduct.current=baseSymbol;
+                form.setFieldsValue({symbol:baseSymbol,contract_month:month,data_source_mode:month?'contract':data_source,
+                    data_provider:saved.data_provider,start_date:dayjs(saved.start_date),initial_cash:saved.initial_cash,
+                    fee:saved.fee,margin_rate:saved.margin_rate*100,period,synthesize_60});
+                const settings={id:record.id,product:baseSymbol,symbol:saved.symbol,data_provider:saved.data_provider,
+                    data_source,period,synthesize_60,initial_cash:saved.initial_cash,
+                    margin_rate:saved.margin_rate,fee:saved.fee};
+                restoreSession(settings,saved.revision,restored);
+                resetControls();
+                setMarket(data);updateReplay(()=>restored);
+                loadReferences(settings,saved.start_date.slice(0,10),cancel);
+            } catch (error) {
+                if (!cancel.signal.aborted) {
+                    if (error.response?.status===404 && !previousRecord.current) {
+                        try { sessionStorage.removeItem(replayCheckpointKey); } catch { /* Optional shortcut. */ }
+                    }
+                    const detail=error.response?.data?.detail;
+                    setResumeError(typeof detail==='string'?detail:error.message||'恢复模拟失败');
+                }
+            } finally {
+                if (resumeRequest.current===cancel) resumeRequest.current=null;
+                if (controller.current===cancel && !cancel.signal.aborted) setLoading(false);
+            }
+        })();
+        return ()=>cancel.abort();
+    },[form,loadReferences,resumeId,resumeAttempt,restoreSession,invalidateSave,resetControls,updateReplay]);
     const resetReplay = (source, settings) => {
-        setPlaying(false);
-        setQuickPanel(null);
-        setReplay({cursor:source.start_index,account:newAccount(settings.initial_cash)});
-        setReviewCursor(null);
-        setStopDraft(null);
-        setStopLotsDraft(null);
-        setLots(1);
-        setSession({...settings,id:crypto.randomUUID()});
-        setSavedSnapshot(null);
-        setSaveError('');
+        resetControls();
+        updateReplay(()=>({cursor:source.start_index,account:newAccount(settings.initial_cash)}));
+        setResumeId(null);setResumeError('');
+        if (activeRef.current && explicitRecord) setSearch(current=>{
+            const params=new URLSearchParams(current);
+            params.delete('resume');
+            return params;
+        },{replace:true});
+        startSession(settings);
+    };
+    const restartReplay = () => {
+        controller.current?.abort();
+        const cancel=new AbortController();controller.current=cancel;
+        resetReplay(market,session);
+        loadReferences(session,market.dates[market.start_index].slice(0,10),cancel);
     };
     const start = async values => {
         if (saving) return;
@@ -458,15 +556,14 @@ export default function SimulatedMarketPage({active=true}) {
             const period=values.period || '60';
             const synthesize_60=period==='60' && Boolean(values.synthesize_60);
             const {data}=await api.post('/api/simulated-market',{symbol,start_date:values.start_date?.format('YYYY-MM-DD'),data_provider:values.data_provider||'tqsdk',data_source,period,synthesize_60},{signal:cancel.signal});
+            if (cancel.signal.aborted) return;
             const settings={initial_cash:values.initial_cash,margin_rate:values.margin_rate/100,fee:values.fee,
                 product:values.symbol,symbol,data_source,data_provider:data.data_info.provider || values.data_provider || 'tqsdk',
                 period:data.data_info.period || period,synthesize_60};
             const startDate=data.dates[data.start_index].slice(0,10);
             setMarket(data);
             resetReplay(data,settings);
-            loadDaily(symbol,startDate,settings.data_provider,data_source,cancel);
-            if (data_source==='weighted') setWeeklyReference(null);
-            else loadWeeklyReference(settings,startDate,cancel);
+            loadReferences(settings,startDate,cancel);
         } catch(error){if(!api.isCancel(error)) message.error(error.response?.data?.detail || error.message || '行情加载失败');}
         finally{if(controller.current===cancel)setLoading(false);}
     };
@@ -481,24 +578,17 @@ export default function SimulatedMarketPage({active=true}) {
     const floating=reviewing ? (reviewPosition ? unrealizedPnl(reviewPosition,visiblePrice,market.multiplier) : null) : view?.unrealized;
     const visibleStop=reviewing ? null : position?.stopPrice;
     const alreadyRecorded=savedSnapshot?.cursor===cursor && savedSnapshot.account===account;
-    const recordSimulation = async () => {
-        if (saving || loading || reviewing || alreadyRecorded) return;
+    const recordSimulation = async (saveCopy = false) => {
+        if (saving || loading || reviewing || (alreadyRecorded && !saveCopy)) return;
         setPlaying(false);
-        setSaving(true);
-        setSaveError('');
-        const payload={revision:++revision.current,symbol:session.symbol,data_provider:market.data_info.provider || 'tqsdk',
-            data_source:market.data_info.data_source || session.data_source,period:session.period,synthesize_60:session.synthesize_60,
-            start_date:market.dates[market.start_index],current_time:market.dates[cursor],current_price:price,
-            initial_cash:session.initial_cash,balance:account.balance,multiplier:market.multiplier,
-            margin_rate:session.margin_rate,fee:session.fee,position:account.position,orders:account.orders};
-        try {
-            await api.put(`/api/simulation-records/${session.id}`,payload);
-            setSavedSnapshot({cursor,account});
-        } catch (error) {
-            const detail=error.response?.data?.detail;
-            setSaveError(typeof detail==='string'?detail:'请检查后端连接，然后再次点击「记录模拟」。本次模拟仍在当前页面。');
-        } finally {
-            setSaving(false);
+        const savedId=await saveSession(market,replayRef.current,saveCopy);
+        if (saveCopy && savedId && explicitRecord && activeRef.current) {
+            savedInPath.current=savedId;
+            setSearch(current=>{
+                const params=new URLSearchParams(current);
+                params.set('resume',savedId);
+                return params;
+            },{replace:true});
         }
     };
     const mainDkx=useMemo(()=>market ? calculateDkx(market.ohlc) : null,[market]);
@@ -514,8 +604,9 @@ export default function SimulatedMarketPage({active=true}) {
     const weeklyDaily=replayIsWeighted?daily:weeklyReference?.daily;
     const weeklyMarket=replayIsWeighted?market:weeklyReference?.market;
     const clockAtBarEnd=session?.data_provider==='akshare' && !session.synthesize_60;
-    const weeklyView=useMemo(()=>buildWeightedReplayWeekly(weeklyDaily,weeklyMarket,replayTime,clockAtBarEnd,Number(session?.period ?? 60)),
-        [weeklyDaily,weeklyMarket,replayTime,clockAtBarEnd,session?.period]);
+    const replayAvailableAt=market?.bar_end_ms?.[visibleCursor];
+    const weeklyView=useMemo(()=>buildWeightedReplayWeekly(weeklyDaily,weeklyMarket,replayTime,clockAtBarEnd,replayAvailableAt,Number(session?.period ?? 60)),
+        [weeklyDaily,weeklyMarket,replayTime,clockAtBarEnd,replayAvailableAt,session?.period]);
     const readyNote=useMemo(()=>{
         if (!noteSnapshot || noteSnapshot.candles.at(-1).date!==replayTime) return noteSnapshot;
         const dailyChart=captureNoteChart(dailyView);
@@ -570,22 +661,23 @@ export default function SimulatedMarketPage({active=true}) {
         if (reviewing) return;
         setPlaying(false);
         try {
-            const next=execute(account,{
-                price, multiplier:market.multiplier, marginRate:session.margin_rate,
-                fee:session.fee, date:market.dates[cursor], ...details,
+            updateReplay(current=>{
+                const next=execute(current.account,{
+                    price:market.ohlc[current.cursor][1], multiplier:market.multiplier, marginRate:session.margin_rate,
+                    fee:session.fee, date:market.dates[current.cursor], ...details,
+                });
+                if (!current.account.position || !next.position) setLots(1);
+                return {...current,account:next};
             });
-            setReplay({cursor,account:next});
-            if (!account.position || !next.position) setLots(1);
         } catch(error) {
             message.error(error.message);
         }
     };
     const changeStop = (stopPrice,stopLots = null) => {
-        if (!position || reviewing) return false;
+        if (!replayRef.current.account?.position || reviewing) return false;
         setPlaying(false);
         try {
-            const next=updatePositionStop(account,stopPrice,price,stopLots);
-            setReplay({cursor,account:next});
+            updateReplay(current=>({...current,account:updatePositionStop(current.account,stopPrice,market.ohlc[current.cursor][1],stopLots)}));
             setStopDraft(stopPrice);
             setStopLotsDraft(stopLots);
             return true;
@@ -606,6 +698,7 @@ export default function SimulatedMarketPage({active=true}) {
         setNoteSnapshot({
             symbol:session.symbol,period:session.period,data_provider:session.data_provider,
             data_source:session.data_source,synthesize_60:session.synthesize_60,
+            candle_end_ms:replayAvailableAt,
             candles:market.ohlc.slice(first,visibleCursor+1).map((ohlc,index)=>({date:market.dates[first+index],ohlc})),
             charts:{main:captureNoteChart({...market,ma144:mainMa144},visibleCursor+1)},
             indicators:{
@@ -630,6 +723,7 @@ export default function SimulatedMarketPage({active=true}) {
         {title:'本次净盈亏',dataIndex:'pnl',width:120,render:v=>v==null?'—':<span style={{color:color(v)}}>{money(v)}</span>}];
     return <div className="sim-market">
         <div className="sim-hero"><div><div className="sim-eyebrow"><FundViewOutlined/> HISTORICAL REPLAY</div><h1>模拟交易盘面</h1><p>回到历史行情，逐根观察走势，练习开仓和平仓。</p></div><span>{session?.period || replayPeriod} MIN / REPLAY</span></div>
+        {resumeError&&<Alert type="error" showIcon message={resumeError} action={<Button size="small" disabled={saving || loading} onClick={()=>setResumeAttempt(n=>n+1)}>重试恢复</Button>}/>}
         {catalogError&&<Alert type="error" showIcon message={catalogError}/>}
         <Card className="sim-card" title="模拟设置">
             <Form form={form} layout="vertical" onFinish={start} initialValues={{data_provider:'tqsdk',data_source_mode:'contract',period:'60',start_date:dayjs().subtract(30,'day'),initial_cash:100000,margin_rate:10,fee:10,synthesize_60:false}}>
@@ -668,11 +762,12 @@ export default function SimulatedMarketPage({active=true}) {
                 </Typography.Text>
                 <Space wrap>
                     {savedSnapshot && <Link to={`/simulation-history/${session.id}`}>查看已保存记录</Link>}
-                    <Button icon={<ReloadOutlined/>} disabled={saving || loading} onClick={()=>resetReplay(market,session)}>重新模拟</Button>
-                    <Button type="primary" icon={<SaveOutlined/>} loading={saving} disabled={loading || reviewing || alreadyRecorded} onClick={recordSimulation}>记录模拟</Button>
+                    <Button icon={<ReloadOutlined/>} disabled={saving || loading} onClick={restartReplay}>重新模拟</Button>
+                    <Button type="primary" icon={<SaveOutlined/>} loading={saving} disabled={loading || reviewing || alreadyRecorded || saveConflict} onClick={()=>recordSimulation()}>记录模拟</Button>
                 </Space>
             </div>
-            {saveError && <Alert type="error" showIcon message="模拟记录保存失败" description={saveError}/>}
+            {saveError && <Alert type={saveConflict ? 'warning' : 'error'} showIcon message="模拟记录保存失败" description={saveError}
+                action={saveConflict && <Button loading={saving} disabled={loading || reviewing} onClick={()=>recordSimulation(true)}>另存为新记录</Button>}/>}
             <div className="sim-stats">
                 <div><span>{reviewing?'最新交易权益':'账户权益'}</span><strong>{money(view.equity)}</strong><small>初始 {money(session.initial_cash)}</small></div>
                 <div><span>{reviewing?'最新可用资金':'可用资金'}</span><strong>{money(view.available)}</strong><small>占用保证金 {money(view.margin)}</small></div>
@@ -732,7 +827,7 @@ export default function SimulatedMarketPage({active=true}) {
                 {orderControls}
             </Card></div></Col></Row>
             <Card className="sim-card" title="模拟成交记录" extra={`${account.orders.length} 笔`}><Table rowKey={(_,index)=>index} columns={columns} dataSource={account.orders} pagination={{pageSize:8,hideOnSinglePage:true}} scroll={{x:650}} locale={{emptyText:'暂无模拟成交'}}/></Card>
-            <Alert type="info" showIcon message="模拟口径" description="按所选来源的 K 线时间回放，手动下单按收盘价成交，止损单按触发价或跳空开盘价成交。净盈亏包含开平仓手续费，保证金按当前价格估算，不另计滑点、不自动强平。点「记录模拟」保存当前进度、持仓和成交，同一次模拟再次记录会更新原条目。离开页面后可查看已保存记录。"/>
+            <Alert type="info" showIcon message="模拟口径" description="按所选来源的 K 线时间回放，手动下单按收盘价成交，止损单按触发价或跳空开盘价成交。净盈亏包含开平仓手续费，保证金按当前价格估算，不另计滑点、不自动强平。点「记录模拟」保存当前进度、持仓和成交，同一次模拟再次记录会更新原条目。刷新页面可恢复本标签页最后一次保存，也可以从模拟记录继续。"/>
         </>}
         {readyNote && <ReplayNoteDrawer open={active} snapshot={readyNote} onClose={()=>setNoteSnapshot(null)}/>}
     </div>;

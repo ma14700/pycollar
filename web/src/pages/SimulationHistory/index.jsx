@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useCallback, useRef, useState} from 'react';
 import {Alert, Button, Card, Col, Empty, Input, Popconfirm, Row, Select, Skeleton, Space, Table, Tag, Typography, message} from 'antd';
 import {ArrowLeftOutlined, BarChartOutlined, CheckCircleOutlined, DeleteOutlined, EyeOutlined, HistoryOutlined, ReloadOutlined, TrophyOutlined} from '@ant-design/icons';
 import {Link, useOutlet, useParams} from 'react-router-dom';
@@ -10,48 +10,75 @@ import './SimulationHistory.css';
 const number = value => Number.isFinite(value) ? value.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2}) : '—';
 const pct = value => Number.isFinite(value) ? `${value>0?'+':''}${number(value)}%` : '—';
 const valueColor = value => value>0?'#d9505e':value<0?'#20a087':'#64748b';
+const emptyStats={trades:0,wins:0,losses:0,flat:0,realized:0,unrealized:0,winRate:null};
 const labels={tqsdk:'天勤',gm:'掘金',akshare:'新浪'};
 const savedTime = value => value ? new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}) : '—';
 const contractType = row => row.data_source==='weighted'?'加权指数':/\d{4}$/.test(row.symbol)?'具体合约':'主力连续';
 
 export default function SimulationHistoryPage(){
     const outlet=useOutlet(), showList=!outlet;
-    const [records,setRecords]=useState([]), [loading,setLoading]=useState(true), [error,setError]=useState('');
+    const [result,setResult]=useState(null), [loading,setLoading]=useState(true), [error,setError]=useState('');
     const [query,setQuery]=useState(''), [provider,setProvider]=useState('all'), [position,setPosition]=useState('all');
-    const load=async()=>{setLoading(true);setError('');try{const {data}=await api.get('/api/simulation-records');setRecords(data.items||[]);}catch{setError('模拟记录加载失败，请检查后端连接。');}finally{setLoading(false);}};
-    useEffect(()=>{if(showList) load();},[showList]);
-    const filtered=useMemo(()=>records.filter(row=>(!query||row.symbol.toLowerCase().includes(query.toLowerCase().trim()))&&(provider==='all'||row.data_provider===provider)&&(position==='all'||row.has_position===(position==='open'))),[records,query,provider,position]);
-    const stats=useMemo(()=>{const totals=filtered.reduce((sum,row)=>({trades:sum.trades+row.closed_trades,wins:sum.wins+row.wins,losses:sum.losses+row.losses,flat:sum.flat+row.flat,realized:sum.realized+row.realized_net,unrealized:sum.unrealized+row.unrealized}),{trades:0,wins:0,losses:0,flat:0,realized:0,unrealized:0});return {...totals,winRate:totals.trades?totals.wins/totals.trades*100:null};},[filtered]);
-    const remove=async id=>{try{await api.delete(`/api/simulation-records/${id}`);message.success('模拟记录已删除');await load();}catch{message.error('删除失败，请重试');}};
+    const [page,setPage]=useState(1), [pageSize,setPageSize]=useState(10), [sort,setSort]=useState({});
+    const request=useRef(null);
+    const [reloadTick,setReloadTick]=useState(0);
+    const load=useCallback(async()=>{
+        if (!showList) return;
+        request.current?.abort();
+        const controller=new AbortController(); request.current=controller;
+        setLoading(true);setError('');
+        try {
+            const {data}=await api.get('/api/simulation-records',{signal:controller.signal,
+                params:{page,limit:pageSize,query,provider:provider==='all'?undefined:provider,
+                    position:position==='all'?undefined:position==='open',...sort}});
+            if (controller.signal.aborted) return;
+            const lastPage=Math.max(1,Math.ceil(data.total/pageSize));
+            if (page>lastPage) {setPage(lastPage);return;}
+            setResult(data);
+        } catch {
+            if (!controller.signal.aborted) setError('模拟记录加载失败，请检查后端连接。');
+        } finally { if (!controller.signal.aborted) setLoading(false); }
+    },[showList,page,pageSize,query,provider,position,sort]);
+    useEffect(()=>{
+        const timer=setTimeout(load,160);
+        return ()=>{clearTimeout(timer);request.current?.abort();};
+    },[load,reloadTick]);
+    const remove=async id=>{try{await api.delete(`/api/simulation-records/${id}`);message.success('模拟记录已删除');setReloadTick(tick=>tick+1);}catch{message.error('删除失败，请重试。');}};
     if (outlet) return outlet;
-    const ranked=[...filtered].sort((a,b)=>b.return_pct-a.return_pct).slice(0,10).reverse();
+    const records=result?.items || [];
+    const stats=result?.stats || emptyStats;
+    const ranked=[...(result?.ranking || [])].reverse();
     const rankOption={tooltip:{trigger:'axis',axisPointer:{type:'shadow'},valueFormatter:value=>pct(value)},grid:{left:120,right:65,top:15,bottom:35},
         xAxis:{type:'value',axisLabel:{formatter:'{value}%'},splitLine:{lineStyle:{color:'#edf1f7'}}},yAxis:{type:'category',data:ranked.map(x=>`${x.symbol} · ${x.id.slice(0,6)}`),axisLabel:{color:'#64748b'}},
         series:[{type:'bar',barMaxWidth:20,data:ranked.map(x=>({value:+x.return_pct.toFixed(2),itemStyle:{color:valueColor(x.return_pct),borderRadius:4}})),label:{show:true,position:'right',formatter:'{c}%'}}]};
     const outcomeOption={tooltip:{trigger:'item'},legend:{bottom:0},series:[{type:'pie',radius:['57%','76%'],center:['50%','44%'],label:{formatter:'{b}: {c}'},data:[{name:'盈利',value:stats.wins,itemStyle:{color:'#e96b75'}},{name:'亏损',value:stats.losses,itemStyle:{color:'#40aa92'}},{name:'平盘',value:stats.flat,itemStyle:{color:'#aebbd0'}}]}]};
-    const columns=[{title:'模拟记录',key:'symbol',width:220,render:(_,row)=><><Link to={row.id}>{row.symbol}</Link><div className="sim-history-muted">{labels[row.data_provider]||row.data_provider} · {row.period || '60'}分钟 · {contractType(row)} · {row.id.slice(0,8)}</div></>},
-        {title:'收益率',dataIndex:'return_pct',width:105,sorter:(a,b)=>a.return_pct-b.return_pct,render:v=><b style={{color:valueColor(v)}}>{pct(v)}</b>},
-        {title:'账户盈亏',dataIndex:'net_profit',width:125,sorter:(a,b)=>a.net_profit-b.net_profit,render:v=><span style={{color:valueColor(v)}}>{number(v)}</span>},
-        {title:'已平仓胜率',dataIndex:'win_rate',width:125,sorter:(a,b)=>(a.win_rate??-1)-(b.win_rate??-1),render:v=>v==null?'—':`${number(v)}%`},
-        {title:'成交笔数',dataIndex:'order_count',width:100,sorter:(a,b)=>a.order_count-b.order_count},
-        {title:'平仓交易',dataIndex:'closed_trades',width:100,sorter:(a,b)=>a.closed_trades-b.closed_trades},
+    const columns=[{title:'模拟记录',key:'symbol',width:220,fixed:'left',rowScope:'row',render:(_,row)=><><Link to={row.id}>{row.symbol}</Link><div className="sim-history-muted">{labels[row.data_provider]||row.data_provider} · {row.period || '60'}分钟 · {contractType(row)} · {row.id.slice(0,8)}</div></>},
+        {title:'收益率',dataIndex:'return_pct',width:105,sorter:true,sortOrder:sort.sort==='return_pct'?(sort.direction==='asc'?'ascend':'descend'):null,render:v=><b style={{color:valueColor(v)}}>{pct(v)}</b>},
+        {title:'账户盈亏',dataIndex:'net_profit',width:125,sorter:true,sortOrder:sort.sort==='net_profit'?(sort.direction==='asc'?'ascend':'descend'):null,render:v=><span style={{color:valueColor(v)}}>{number(v)}</span>},
+        {title:'已平仓胜率',dataIndex:'win_rate',width:125,sorter:true,sortOrder:sort.sort==='win_rate'?(sort.direction==='asc'?'ascend':'descend'):null,render:v=>v==null?'—':`${number(v)}%`},
+        {title:'成交笔数',dataIndex:'order_count',width:100,sorter:true,sortOrder:sort.sort==='order_count'?(sort.direction==='asc'?'ascend':'descend'):null},
+        {title:'平仓交易',dataIndex:'closed_trades',width:100,sorter:true,sortOrder:sort.sort==='closed_trades'?(sort.direction==='asc'?'ascend':'descend'):null},
         {title:'持仓状态',dataIndex:'has_position',width:100,render:v=><Tag color={v?'processing':'default'}>{v?'持仓中':'空仓'}</Tag>},
-        {title:'回放至',dataIndex:'current_time',width:165,sorter:(a,b)=>a.current_time.localeCompare(b.current_time)},
-        {title:'保存时间',dataIndex:'updated_at',width:175,sorter:(a,b)=>a.updated_at.localeCompare(b.updated_at),render:savedTime},
+        {title:'回放至',dataIndex:'current_time',width:165,sorter:true,sortOrder:sort.sort==='current_time'?(sort.direction==='asc'?'ascend':'descend'):null},
+        {title:'保存时间',dataIndex:'updated_at',width:175,sorter:true,sortOrder:sort.sort==='updated_at'?(sort.direction==='asc'?'ascend':'descend'):null,render:savedTime},
         {title:'操作',key:'action',fixed:'right',width:120,render:(_,row)=><Space><Link to={row.id}><EyeOutlined/> 详情</Link><Popconfirm title="删除这条模拟记录？" description="删除后无法恢复。" onConfirm={()=>remove(row.id)} okText="删除" cancelText="取消"><Button type="text" size="small" danger icon={<DeleteOutlined/>} aria-label={`删除 ${row.symbol} 模拟记录`}/></Popconfirm></Space>}];
     return <div className="simulation-history">
         <AnalysisHero icon={<HistoryOutlined/>} eyebrow="SIMULATION HISTORY" title="模拟记录" description="回顾每次手动模拟，比较收益与已完成交易的胜率。" extra={<Button icon={<ReloadOutlined/>} onClick={load} loading={loading}>刷新记录</Button>}/>
         {error&&<Alert type="error" showIcon message={error} action={<Button size="small" onClick={load}>重试</Button>}/>}
-        <Row gutter={[16,16]}><Col xs={12} lg={6}><AnalysisStat title="模拟次数" value={filtered.length} detail="当前筛选范围内的记录" icon={<HistoryOutlined/>}/></Col>
+        <Row gutter={[16,16]}><Col xs={12} lg={6}><AnalysisStat title="模拟次数" value={result?.total ?? 0} detail="当前筛选范围内的记录" icon={<HistoryOutlined/>}/></Col>
             <Col xs={12} lg={6}><AnalysisStat title="已平仓交易" value={stats.trades} detail={`盈利 ${stats.wins} · 亏损 ${stats.losses} · 平盘 ${stats.flat}`} icon={<CheckCircleOutlined/>} color="#258c7a"/></Col>
             <Col xs={12} lg={6}><AnalysisStat title="整体交易胜率" value={stats.winRate==null?'—':`${number(stats.winRate)}%`} detail="盈利平仓次数 ÷ 全部平仓次数" icon={<TrophyOutlined/>} color="#d69239"/></Col>
             <Col xs={12} lg={6}><AnalysisStat title="已实现盈亏合计" value={number(stats.realized)} detail={`含已付手续费 · 未实现 ${number(stats.unrealized)}`} icon={<BarChartOutlined/>} color={valueColor(stats.realized)}/></Col></Row>
-        <Card className="analysis-card"><div className="simulation-filters"><Input.Search allowClear placeholder="搜索品种或合约，如 JM2701" value={query} onChange={e=>setQuery(e.target.value)} style={{width:260}}/>
-            <Select value={provider} onChange={setProvider} style={{width:155}} options={[{value:'all',label:'全部数据源'},...Object.entries(labels).map(([value,label])=>({value,label}))]}/>
-            <Select value={position} onChange={setPosition} style={{width:140}} options={[{value:'all',label:'全部持仓状态'},{value:'open',label:'持仓中'},{value:'flat',label:'空仓'}]}/><span>共 {filtered.length} 条</span></div></Card>
+        <Card className="analysis-card"><div className="simulation-filters"><Input.Search allowClear placeholder="搜索品种或合约，如 JM2701" value={query} maxLength={100} onChange={e=>{setQuery(e.target.value);setPage(1);}} style={{width:260}}/>
+            <Select aria-label="按数据源筛选" value={provider} onChange={value=>{setProvider(value);setPage(1);}} style={{width:155}} options={[{value:'all',label:'全部数据源'},...Object.entries(labels).map(([value,label])=>({value,label}))]}/>
+            <Select aria-label="按持仓状态筛选" value={position} onChange={value=>{setPosition(value);setPage(1);}} style={{width:140}} options={[{value:'all',label:'全部持仓状态'},{value:'open',label:'持仓中'},{value:'flat',label:'空仓'}]}/><span>共 {result?.total ?? 0} 条</span></div></Card>
         <Card className="analysis-card" title="模拟记录列表">
-            <Table rowKey="id" dataSource={filtered} columns={columns} loading={loading} scroll={{x:1290}} pagination={{pageSize:10,showSizeChanger:true,showTotal:n=>`共 ${n} 条`}}
-                locale={{emptyText:<Empty description={records.length?'没有符合筛选条件的记录':'暂无模拟记录。在模拟交易盘面点击「记录模拟」后，记录会显示在这里。'}/>}}/>
+            <Table rowKey="id" sticky dataSource={records} columns={columns} loading={loading} scroll={{x:1290}} pagination={{current:page,pageSize,total:result?.total||0,showSizeChanger:true,showTotal:n=>`共 ${n} 条`}}
+                onChange={(pagination,_,sorter,extra)=>{
+                    if (extra.action==='sort') { setSort(sorter.order?{sort:sorter.field,direction:sorter.order==='ascend'?'asc':'desc'}:{});setPage(1); }
+                    if (extra.action==='paginate') { setPage(pagination.pageSize===pageSize?pagination.current:1);setPageSize(pagination.pageSize); }
+                }}
+                locale={{emptyText:<Empty description={query || provider!=='all' || position!=='all'?'没有符合筛选条件的记录':'暂无模拟记录。在模拟交易盘面点击「记录模拟」后，记录会显示在这里。'}/>}}/>
         </Card>
         <Row gutter={[16,16]}><Col xs={24} lg={15}><AnalysisChart title="模拟收益率排行" subtitle="每次模拟独立计算" option={rankOption} hasData={ranked.length>0} height={270}/></Col>
             <Col xs={24} lg={9}><AnalysisChart title="平仓结果分布" subtitle="按交易次数汇总，平盘计入胜率分母" option={outcomeOption} hasData={stats.trades>0} height={270}/></Col></Row>
@@ -93,7 +120,10 @@ export function SimulationHistoryDetailPage(){
     return <div className="simulation-history" ref={scrollHistoryTop}>
         <AnalysisHero icon={<HistoryOutlined/>} eyebrow="SIMULATION HISTORY" title={detail?`${detail.symbol} · 模拟详情`:'模拟详情'}
             description={detail?`${detail.start_date} ～ ${detail.current_time}`:undefined}
-            extra={<Link className="simulation-list-link" to="/simulation-history"><ArrowLeftOutlined/> 返回模拟记录</Link>}/>
+            extra={<Space wrap>
+                {detail && <Link to={{pathname:'/simulated-market',search:`?${new URLSearchParams({resume:detail.id})}`}}>继续模拟</Link>}
+                <Link className="simulation-list-link" to="/simulation-history"><ArrowLeftOutlined/> 返回模拟记录</Link>
+            </Space>}/>
         {!current && <Card className="analysis-card"><Skeleton active/></Card>}
         {current?.error && <Alert type="error" showIcon message={current.error} action={<Button size="small" onClick={()=>setAttempt(value=>value+1)}>重试</Button>}/>}
         {detail&&<div className="simulation-detail"><Space wrap><Tag color="blue">{labels[detail.data_provider]||detail.data_provider}</Tag><Tag>{detail.period || '60'}分钟{detail.snapshot.synthesize_60?' · 合成':''}</Tag><Tag>{contractType(detail)}</Tag><Tag color={detail.has_position?'processing':'default'}>{detail.has_position?'持仓中':'空仓'}</Tag><Typography.Text type="secondary">保存于 {savedTime(detail.updated_at)}</Typography.Text></Space>

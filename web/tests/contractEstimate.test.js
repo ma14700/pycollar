@@ -31,6 +31,14 @@ test('unknown or invalid quote, collateral and capital values do not fabricate a
     assert.equal(contractEstimate({ ...valid, initialCash: 0 }).maxHands, 0);
 });
 
+test('each fee component must be valid even when another component offsets it', () => {
+    const input = {price:100, multiplier:10, initialCash:10000};
+    for (const fees of [{commissionRate:-.1, commissionPerLot:101}, {commissionRate:.1, commissionPerLot:-10},
+        {commissionRate:1.01}, {commissionRate:Infinity}, {commissionPerLot:null}]) {
+        assert.equal(contractEstimate({...input, ...fees}), null);
+    }
+});
+
 test('account return uses net profit and initial funds, never a single-hand return', () => {
     assert.equal(accountReturn({ net_profit: 200, initial_cash: 10000, one_hand_profit_pct: 99 }), 2);
     assert.equal(accountReturn({ net_profit: -200, initial_cash: 10000 }), -2);

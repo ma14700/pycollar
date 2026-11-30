@@ -86,6 +86,7 @@ const CandleComparePage = () => {
             data_provider: values.data_provider || 'tqsdk', data_source: values.data_source, synthesize_60: values.synthesize_60 || false,
             window_size: values.window_size, top_k: values.top_k,
             min_similarity: values.min_similarity, continuation_bars: values.continuation_bars,
+            exclude_overlapping_samples: Boolean(values.exclude_overlapping_samples),
             ma_periods: values.ma_periods || [],
             target_end: contractMode ? undefined : values.target_end?.format(format),
             search_start: contractMode ? undefined : values.search_range?.[0]?.format(format),
@@ -126,7 +127,8 @@ const CandleComparePage = () => {
     const columns = [
         { title: '排名', dataIndex: 'rank', width: 65 },
         { title: '形态相似度', dataIndex: 'similarity', width: 125, render: value => <Tag color={value >= 80 ? 'green' : 'blue'}>{value.toFixed(2)} 分</Tag> },
-        { title: '历史片段起止', render: (_, item) => <div>{item.start}<br />{item.end}</div> },
+        { title: '历史片段起止', render: (_, item) => <div>{item.start}<br />{item.end}
+            {item.overlapping_ranks?.length > 0 && <div><Tag color="orange">样本与第 {item.overlapping_ranks.join('、')} 名重叠</Tag></div>}</div> },
         { title: '片段涨跌幅', dataIndex: 'return_pct', align: 'right', render: percent },
         { title: `后 ${result?.parameters.continuation_bars || 0} 根实际涨跌`, dataIndex: 'following_return_pct', align: 'right', render: percent },
         { title: '操作', width: 150, fixed: 'right', render: (_, item) => <Space size={4}>
@@ -161,6 +163,10 @@ const CandleComparePage = () => {
                     </Col>
                 </Row>
                 <ContractMonthSelect form={form} disabled={loading} />
+                <Form.Item name="exclude_overlapping_samples" valuePropName="checked"
+                    extra="开启后，匹配片段加上后续观察区间也必须互不重叠，返回数量可能减少。">
+                    <Checkbox>只看完整区间不重叠的样本</Checkbox>
+                </Form.Item>
                 {contractMode && <Alert type="info" showIcon style={{marginBottom:16}} message="具体合约按策略回测时间窗口对比" description={<>{contractMonths.map(month=>{const window=contractWindow(month); return <div key={month}>{month}：{window.start_date} ～ {window.end_date}</div>;})}<div>基准、历史片段及后续观察均限定在窗口内；窗口之前的行情仅用于均线预热。</div></>}/>}
                 <Form.Item name="ma_periods" label="均线辅助对比（可多选）" extra="可单选或全选；不选时仅比较 K 线形态。选中后，K 线占评分的 50%，所选均线合计占 50%，并显示在叠加图与两组 K 线图中。">
                     <Checkbox.Group options={[20, 60, 144].map(value => ({ value, label: `配合 ${value}${period === 'daily' ? '日线' : '周期均线'}对比` }))} />
@@ -185,10 +191,10 @@ const CandleComparePage = () => {
                 <div className="analysis-stats">
                     <AnalysisStat title="基准 K 线数" value={result.target.bars} detail="固定匹配片段长度" icon={<NumberOutlined />} />
                     <AnalysisStat title="有效历史窗口" value={result.scanned_windows} detail="已完成样本检索总数" icon={<DatabaseOutlined />} color="var(--purple)" />
-                    <AnalysisStat title="返回独立片段" value={result.matches.length} detail="互不重叠的历史匹配" icon={<CheckCircleOutlined />} color="var(--down)" />
+                    <AnalysisStat title="返回历史片段" value={result.matches.length} detail={result.parameters.exclude_overlapping_samples ? '形态与后续均不重叠' : '形态不重叠，含后续的重叠另标注'} icon={<CheckCircleOutlined />} color="var(--down)" />
                     <AnalysisStat title="最高相似度" value={result.matches[0]?.similarity !== undefined ? `${result.matches[0].similarity.toFixed(2)} 分` : '—'} detail="形态标准化评分" icon={<TrophyOutlined />} color="var(--up)" />
                 </div>
-                <Table className="analysis-table" rowKey="rank" dataSource={result.matches} columns={columns} pagination={false} scroll={{ x: 1000 }} size="middle"
+                <Table className="analysis-table" sticky rowKey="rank" dataSource={result.matches} columns={columns} pagination={false} scroll={{ x: 1000 }} size="middle"
                     rowSelection={{ type: 'radio', selectedRowKeys: selected ? [selected.rank] : [], onChange: keys => setSelectedRank(keys[0]) }}
                     onRow={item => ({ onClick: () => setSelectedRank(item.rank), style: { cursor: 'pointer' } })}
                     locale={{ emptyText: result.message }} />

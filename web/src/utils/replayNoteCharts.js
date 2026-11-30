@@ -61,8 +61,10 @@ export async function recoverNoteCharts(snapshot,signal) {
     if (!saved.main) recovered.main=legacyMainNoteChart(snapshot,history);
     if (!saved.daily) recovered.daily=captureNoteChart(buildReplayDaily(market,daily,cursor));
     if (!saved.weekly) {
+        const timestamp=market.dates[cursor];
+        const availableAt=snapshot.candle_end_ms ?? history?.bar_end_ms?.[history.dates.indexOf(timestamp)];
         const weekly=buildWeightedReplayWeekly(weighted?daily:weightedDaily,weighted?market:weightedMarket,
-            market.dates[cursor],!weighted && snapshot.data_provider==='akshare' && !snapshot.synthesize_60,Number(snapshot.period));
+            timestamp,!weighted && snapshot.data_provider==='akshare' && !snapshot.synthesize_60,availableAt,Number(snapshot.period));
         recovered.weekly=captureNoteChart(weekly);
     }
     return recovered;

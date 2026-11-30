@@ -19,10 +19,19 @@ test('groups exact contract and compatible conditions without blending account r
     for(const patch of [{initial_cash:2000},{one_hand_margin_rate:.2},{calculation_version:1},{one_hand_return_basis:'legacy'}]){
         assert.equal(buildBatchAnalysis([a,item('JM2701','B',patch)]).groups.length,2);
     }
-    for(const property of ['period','start','end','provider','data_source']){
+    for(const property of ['period','start','end','provider','data_source','batch_snapshot']){
         const changed=item('JM2701','B');changed.data.data_info[property]='different';
         assert.equal(buildBatchAnalysis([a,changed]).groups.length,2,property);
     }
+});
+
+test('synthetic hourly settings affect conditions only for 60-minute runs', () => {
+    const baseline = item();
+    const synthetic = item('JM2701', 'B');
+    synthetic.data.backtest_request.synthesize_60 = true;
+    assert.equal(buildBatchAnalysis([baseline, synthetic]).groups.length, 1);
+    baseline.data.data_info.period = synthetic.data.data_info.period = '60';
+    assert.equal(buildBatchAnalysis([baseline, synthetic]).groups.length, 2);
 });
 
 test('failed and missing result rows remain visible but cannot participate in comparisons',()=>{

@@ -2,6 +2,7 @@
 import re
 import numpy as np
 import pandas as pd
+from .bar_clock import BAR_END, labels_bar_end
 
 # All times are Beijing local. Commodity day trading pauses at 10:15 and 11:30.
 COMMODITY_DAY = [("09:00", "10:00", [("09:00", "10:00")]),
@@ -52,7 +53,7 @@ def synthesize_hour(frame, symbol, market_type='futures', provider='tqsdk', now=
     if df.index.tz is not None:
         df.index = df.index.tz_convert('Asia/Shanghai').tz_localize(None)
     # TqSdk timestamps mark bar starts; Sina / AkShare minute data mark bar ends.
-    if provider == 'akshare':
+    if labels_bar_end('5', provider):
         df.index = df.index - pd.Timedelta(minutes=5)
     df = df.sort_index()
     if df.index.has_duplicates:
@@ -83,13 +84,13 @@ def synthesize_hour(frame, symbol, market_type='futures', provider='tqsdk', now=
             skipped += 1
             return
         part = df.loc[wanted]
-        records.append((start, float(part.Open.iloc[0]), float(part.High.max()), float(part.Low.min()),
+        records.append((start, end, float(part.Open.iloc[0]), float(part.High.max()), float(part.Low.min()),
                         float(part.Close.iloc[-1]), float(part.Volume.sum()), float(part.OpenInterest.iloc[-1])))
     for start, end, sections in trading_hour_windows(df.index.min(), df.index.max(), symbol, market_type):
         emit(start, end, sections)
     if not records:
         raise ValueError('5分钟行情不足以合成完整的60分钟K线')
-    result = pd.DataFrame(records,columns=['datetime',*columns]).set_index('datetime').sort_index()
+    result = pd.DataFrame(records,columns=['datetime',BAR_END,*columns]).set_index('datetime').sort_index()
     result.attrs = frame.attrs.copy()
     info = result.attrs.get('data_info', {}).copy()
     info.update(hourly_mode='trading_time', source_period='5', synthetic_skipped_bars=skipped,

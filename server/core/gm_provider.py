@@ -10,6 +10,7 @@ import pandas as pd
 from dotenv import dotenv_values
 from .tq_provider import EXCHANGES, completed_weekly_bars
 from .contract_backtest import contract_choices
+from .bar_clock import BAR_END
 
 ROOT = Path(__file__).resolve().parents[2]
 GM_PYTHON = ROOT / '.venv' / 'gm-runtime' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
@@ -89,14 +90,17 @@ def normalize(rows, period, now=None):
         starts = ends.dt.normalize()
     df = df.loc[ends <= now].copy()
     starts = starts.loc[ends <= now]
+    if period not in ('daily', 'weekly'):
+        df[BAR_END] = ends.loc[ends <= now].dt.tz_localize(None)
     df.index = pd.DatetimeIndex(starts.dt.tz_localize(None))
     df = df.rename(columns={'open':'Open', 'high':'High', 'low':'Low', 'close':'Close', 'volume':'Volume', 'position':'OpenInterest'})
     columns = ['Open','High','Low','Close','Volume','OpenInterest']
     if 'OpenInterest' not in df:
         df['OpenInterest'] = 0
     df['OpenInterest'] = pd.to_numeric(df['OpenInterest'], errors='coerce').fillna(0)
-    df = df[columns].apply(pd.to_numeric, errors='coerce').dropna()
-    if not np.isfinite(df.to_numpy()).all() or (df[['Open','High','Low','Close']] <= 0).any().any():
+    df[columns] = df[columns].apply(pd.to_numeric, errors='coerce')
+    df = df[columns + ([BAR_END] if BAR_END in df else [])].dropna()
+    if not np.isfinite(df[columns].to_numpy()).all() or (df[['Open','High','Low','Close']] <= 0).any().any():
         raise ValueError('掘金返回了无效价格，已停止回测')
     if ((df.High < df[['Open','Close','Low']].max(axis=1)) | (df.Low > df[['Open','Close','High']].min(axis=1))).any():
         raise ValueError('掘金返回的高低价关系异常，已停止回测')

@@ -135,7 +135,7 @@ class DKXPartialTakeProfitStrategy(DKXStrategy):
     def next(self):
         super().next()
 
-        if not self.params.disable_auto_close and len(self.datas[0]) >= self.datas[0].buflen() - 1:
+        if not self.params.disable_auto_close and self.at_backtest_end():
             return
 
         if self.position.size != 0 and not self.tp_executed:

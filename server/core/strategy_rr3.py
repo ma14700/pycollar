@@ -102,16 +102,14 @@ class MA20MA55RR3Strategy(BaseStrategy):
             return value.date() if isinstance(value, datetime.datetime) else value
         if self.p.start_date and current < date_value(self.p.start_date):
             return
-        ending = ((self.data.buflen() and len(self.data) >= self.data.buflen() - 1)
-                  or (self.p.end_date and current >= date_value(self.p.end_date)))
-        if ending and not self.p.disable_auto_close:
+        if self.at_backtest_end() and not self.p.disable_auto_close:
             if self.rr_pending is not None and self.rr_pending.alive():
                 # Cancel a pending signal. Canceling an OCO exit cancels its
                 # siblings too; the forced close below replaces that group.
                 self.rr_pending.addinfo(end_of_backtest=True)
                 self.cancel(self.rr_pending)
                 self.rr_pending = None
-            if self.position and len(self.data) < self.data.buflen():
+            if self.position and self.can_fill_forced_exit():
                 for child in (self.sl_order, self.tp_order):
                     if child is not None and child.alive(): self.cancel(child)
                 self.sl_order = self.tp_order = None

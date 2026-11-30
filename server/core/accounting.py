@@ -7,7 +7,7 @@ import pandas as pd
 
 
 COMMISSION_RATE = 0.0001  # Unified model: 0.01% of traded notional per side.
-METRICS_VERSION = 2
+METRICS_VERSION = 3
 
 
 class AccountEquity(bt.Analyzer):
@@ -25,7 +25,7 @@ class AccountEquity(bt.Analyzer):
 
 class FuturesCommissionInfo(bt.CommInfoBase):
     params = (('stocklike', False), ('commtype', bt.CommInfoBase.COMM_PERC),
-              ('percabs', True), ('margin_rate', 0.1))
+              ('percabs', True), ('margin_rate', 0.1), ('commission_per_lot', 0.0))
 
     def get_margin(self, price):
         return price * self.p.mult * self.p.margin_rate
@@ -37,12 +37,12 @@ class FuturesCommissionInfo(bt.CommInfoBase):
         return abs(position.size) * self.get_margin(position.price)
 
     def _getcommission(self, size, price, pseudoexec):
-        return abs(size) * price * self.p.mult * self.p.commission
+        return abs(size) * (price * self.p.mult * self.p.commission + self.p.commission_per_lot)
 
 
 class StockLotCommissionInfo(bt.CommInfoBase):
     """A strategy size of 1 represents one configured lot (usually 100 shares)."""
-    params = (('stocklike', True), ('commtype', bt.CommInfoBase.COMM_PERC), ('percabs', True))
+    params = (('stocklike', True), ('commtype', bt.CommInfoBase.COMM_PERC), ('percabs', True), ('commission_per_lot', 0.0))
 
     def getoperationcost(self, size, price):
         return super().getoperationcost(size, price) * self.p.mult
@@ -54,7 +54,7 @@ class StockLotCommissionInfo(bt.CommInfoBase):
         return super().getvalue(position, price) * self.p.mult
 
     def _getcommission(self, size, price, pseudoexec):
-        return abs(size) * price * self.p.mult * self.p.commission
+        return abs(size) * (price * self.p.mult * self.p.commission + self.p.commission_per_lot)
 
 
 def configure_accounting(broker, params, market_type):
@@ -64,11 +64,18 @@ def configure_accounting(broker, params, market_type):
         raise ValueError('合约乘数必须为大于 0 的有限数字')
     if not math.isfinite(margin_rate) or not 0 < margin_rate <= 1:
         raise ValueError('保证金率必须大于 0 且不超过 1')
+    commission = float(params.get('commission_rate', COMMISSION_RATE))
+    fee = float(params.get('commission_per_lot', 0))
+    slippage = float(params.get('slippage_rate', 0))
+    if not 0 <= commission <= 1 or not math.isfinite(fee) or fee < 0 or not 0 <= slippage <= 1:
+        raise ValueError('手续费率和滑点率必须在 0～100% 之间；每手手续费须为非负有限数字')
+    costs = dict(commission=commission, commission_per_lot=fee)
+    broker.set_slippage_perc(slippage, slip_open=True, slip_match=True, slip_limit=True, slip_out=False)
     if market_type == 'futures':
         broker.set_shortcash(False)
-        info = FuturesCommissionInfo(mult=multiplier, margin_rate=margin_rate, commission=COMMISSION_RATE)
+        info = FuturesCommissionInfo(mult=multiplier, margin_rate=margin_rate, **costs)
     else:
-        info = StockLotCommissionInfo(mult=multiplier, commission=COMMISSION_RATE)
+        info = StockLotCommissionInfo(mult=multiplier, **costs)
     broker.addcommissioninfo(info)
     return info
 

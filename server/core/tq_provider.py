@@ -173,7 +173,7 @@ def fetch_tq_data(symbol, period="daily", start_date=None, end_date=None, data_s
                  if period == "weekly" else "近期滚动窗口，最多 10000 根；仅使用已完成 K 线，日期筛选按北京时间。"),
     }
     if cached:
-        df.attrs['data_info'].update({key: value for key, value in cache_info.items() if key.startswith('cache_')})
+        df.attrs['data_info'].update({key: value for key, value in cache_info.items() if key.startswith('cache_') or key == 'coverage_verified'})
         df.attrs['data_info']['note'] = ('具体合约已完成行情按需保存到本地，仅在覆盖不足时请求天勤；'
                                        + ('周线由本地日线按周五合成，排除未结束的交易周。' if period == 'weekly'
                                           else '日期筛选按北京时间。'))

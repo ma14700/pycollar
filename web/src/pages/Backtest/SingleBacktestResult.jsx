@@ -69,21 +69,22 @@ const SingleBacktestResult = ({ results }) => {
           description={`自动时间范围：${results.contract_info.start_date} 至 ${results.contract_info.end_date}；实际结果仅包含该合约已产生的行情。`}
         />
       )}
-      {results.optimization_info?.triggered && (
-        <Alert
-          message="策略已自动优化"
-          description={
-            <div>
-              <p>{results.optimization_info.message}</p>
-              <div>
-                <Tag color="orange">原始收益: {results.optimization_info.original_return.toFixed(2)}%</Tag>
-                <Tag color="green">优化后收益: {results.optimization_info.optimized_return.toFixed(2)}%</Tag>
-              </div>
-            </div>
-          }
-          type="success"
-          showIcon
+      {results.optimization_info?.method === 'out_of_sample' && (
+        <Alert type="info" showIcon message="自动优化 · 样本外验证"
+          description={<Space direction="vertical">
+            <span>训练：{results.optimization_info.train.start_date} ～ {results.optimization_info.train.end_date} ·
+              验证：{results.optimization_info.validation.start_date} ～ {results.optimization_info.validation.end_date}</span>
+            <Space wrap>
+              <Tag>原参数 {formatPercent(results.optimization_info.original_return)} · {results.optimization_info.original_trades} 笔</Tag>
+              <Tag>候选参数 {formatPercent(results.optimization_info.optimized_return)} · {results.optimization_info.optimized_trades} 笔</Tag>
+            </Space>
+            <span>调整项：{Object.entries(results.optimization_info.candidate_params).map(([key, value]) => `${key}=${value}`).join('、')}。上方全区间报告保留原参数。</span>
+          </Space>}
         />
+      )}
+      {results.optimization_info?.method !== 'out_of_sample' && results.optimization_info?.message && (
+        <Alert type="info" showIcon message={results.optimization_info.triggered ? '旧报告：同区间选参结果' : '样本外验证'}
+          description={results.optimization_info.message} />
       )}
 
       <Card

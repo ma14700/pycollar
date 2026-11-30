@@ -10,11 +10,12 @@ import time
 
 import numpy as np
 import pandas as pd
+from .bar_clock import BAR_END, bar_ends, beijing_index, labels_bar_end
 
 
 CACHE_DB_PATH = Path(__file__).resolve().parents[1] / 'market_cache.sqlite3'
 COLUMNS = ['Open', 'High', 'Low', 'Close', 'Volume', 'OpenInterest']
-LOWER_BOUND, UPPER_BOUND = -(2 ** 62), 2 ** 62
+LOWER_BOUND = -(2 ** 62)
 _locks, _locks_guard = {}, threading.Lock()
 
 
@@ -41,7 +42,7 @@ def _now():
     return pd.Timestamp.now(tz='Asia/Shanghai').tz_localize(None)
 
 
-def _cutoff(now, period):
+def _cutoff(now, period, provider=None):
     if period == 'daily':
         return now.normalize() + pd.Timedelta(days=int(now >= now.normalize() + pd.Timedelta(hours=15, minutes=15)))
     if period == 'weekly':
@@ -51,28 +52,45 @@ def _cutoff(now, period):
         return friday + pd.Timedelta(days=1)
     # Minute bars may start at session offsets (e.g. a 60m bar at 10:30).
     # Advance the coverage frontier as those bars finish, not at wall-clock hours.
-    return now.floor('min') - pd.Timedelta(minutes=int(period)) + pd.Timedelta(minutes=1)
+    lag = 0 if labels_bar_end(period, provider) else int(period)
+    return now.floor('min') - pd.Timedelta(minutes=lag) + pd.Timedelta(minutes=1)
 
 
-def _terminal(symbol, now):
-    month = symbol[-4:]
-    year, number = 2000 + int(month[:2]), int(month[2:])
-    next_month = pd.Timestamp(year=year + (number == 12), month=number % 12 + 1, day=1)
-    return now >= next_month
+def _observed_upper(last, period):
+    stamp = pd.Timestamp(last, unit='s')
+    if period in ('daily', 'weekly'):
+        return _seconds(stamp.normalize() + pd.Timedelta(days=1))
+    return last + 60
 
 
-def _completed(frame, period, now):
+def _required_upper(end, period):
+    stamp = pd.Timestamp(end, unit='s')
+    if period in ('daily', 'weekly'):
+        last_day = (stamp - pd.Timedelta(seconds=1)).normalize()
+        if last_day.weekday() >= 5:
+            last_day = last_day - pd.offsets.BDay(1)
+        return _seconds(last_day + pd.Timedelta(days=1))
+    return end
+
+
+TAIL_MAX_GAP = 10 * 86400
+TAIL_TTL = 30
+
+
+def _completed(frame, period, now, provider=None):
     if frame is None or frame.empty:
         raise ValueError('第三方未返回有效合约行情，未写入本地缓存')
     result = frame.copy()
-    result.index = pd.DatetimeIndex([_timestamp(value) for value in result.index])
-    complete = (result.index < _cutoff(now, period) if period in ('daily', 'weekly')
-                else result.index + pd.Timedelta(minutes=int(period)) <= now)
-    result = result.loc[complete].copy()
+    result.index = beijing_index(result.index)
+    result = result.loc[bar_ends(result, period, provider) <= now].copy()
     if 'OpenInterest' not in result:
         result['OpenInterest'] = 0
-    result = result[COLUMNS].apply(pd.to_numeric, errors='coerce')
-    if result.empty or not np.isfinite(result.to_numpy()).all():
+    has_end = BAR_END in result
+    result = result[COLUMNS + ([BAR_END] if has_end else [])].copy()
+    result[COLUMNS] = result[COLUMNS].apply(pd.to_numeric, errors='coerce')
+    if has_end:
+        result[BAR_END] = beijing_index(result[BAR_END])
+    if result.empty or not np.isfinite(result[COLUMNS].to_numpy()).all():
         raise ValueError('合约行情为空或包含无效数值，未写入本地缓存')
     if ((result[['Open', 'High', 'Low', 'Close']] <= 0).any().any()
             or (result.High < result[['Open', 'Close', 'Low']].max(axis=1)).any()
@@ -111,6 +129,15 @@ class MarketCache:
                 first_bar INTEGER NOT NULL, last_bar INTEGER NOT NULL, bar_count INTEGER NOT NULL,
                 metadata TEXT NOT NULL, checked_at REAL NOT NULL);
             CREATE INDEX IF NOT EXISTS candle_coverage_lookup ON candle_coverage(provider, symbol, period);
+            CREATE TABLE IF NOT EXISTS candle_tail_checks (
+                provider TEXT NOT NULL, symbol TEXT NOT NULL, period TEXT NOT NULL,
+                observed_upper INTEGER NOT NULL, checked_until INTEGER NOT NULL,
+                checked_at INTEGER NOT NULL, warmup INTEGER NOT NULL,
+                PRIMARY KEY(provider, symbol, period));
+            CREATE TABLE IF NOT EXISTS candle_ends (
+                provider TEXT NOT NULL, symbol TEXT NOT NULL, period TEXT NOT NULL,
+                timestamp INTEGER NOT NULL, bar_end INTEGER NOT NULL,
+                PRIMARY KEY(provider, symbol, period, timestamp));
             CREATE TABLE IF NOT EXISTS resource_cache (
                 key TEXT PRIMARY KEY, payload TEXT NOT NULL, expires_at REAL NOT NULL);
         ''')
@@ -128,6 +155,8 @@ class MarketCache:
             actual = connection.execute('''SELECT COUNT(*) FROM contract_candles
                 WHERE provider=? AND symbol=? AND period=? AND timestamp BETWEEN ? AND ?''', (*key, first, last)).fetchone()[0]
             if actual == count:
+                # Old versions certified through the clock/delivery month. Keep bars, bound by evidence.
+                upper = min(upper, _observed_upper(last, key[2]))
                 intervals.append((lower, upper))
                 info = json.loads(payload)
                 metadata.update(info)
@@ -153,10 +182,24 @@ class MarketCache:
         key = (provider, symbol.upper(), str(period))
         with _lock((str(self.path.resolve()), *key)):
             now = _now()
-            cutoff = _seconds(_cutoff(now, period))
+            cutoff = _seconds(_cutoff(now, period, provider))
             end = min(_seconds(_timestamp(end_date) + pd.Timedelta(days=1)), cutoff) if end_date else cutoff
+            current = end >= cutoff
+            end = _required_upper(end, period)
             required_start = required_start_date if required_start_date is not None else start_date
             warmup = _seconds(start_date) if provider == 'gm' and start_date else None
+            delivery_month = pd.Timestamp(year=2000 + int(symbol[-4:-2]), month=int(symbol[-2:]), day=1)
+            expired_snapshot = end_date is None and now >= delivery_month + pd.offsets.MonthBegin(1)
+            expiry = _seconds(delivery_month + pd.offsets.MonthBegin(1))
+            checked_at = _seconds(now)
+            lower_required = _seconds(required_start) if required_start is not None else None
+
+            def tail_interval(intervals, observed_upper=None):
+                return next(((left, right) for left, right in reversed(intervals)
+                             if right < end and (observed_upper is None or right == observed_upper)
+                             and (lower_required is None or left <= lower_required < right)
+                             and (expired_snapshot or end - right <= TAIL_MAX_GAP)), None)
+
             with self._connect() as connection:
                 intervals, metadata, warmup_checks = self._state(connection, key)
                 covered = self._covered_interval(intervals, required_start, end)
@@ -171,9 +214,20 @@ class MarketCache:
                 )
                 status = 'hit'
                 downloaded = 0
+                if not hit and covered is None:
+                    tail = connection.execute('''SELECT observed_upper,checked_until,checked_at,warmup
+                        FROM candle_tail_checks WHERE provider=? AND symbol=? AND period=?''', key).fetchone()
+                    if tail is not None:
+                        observed, checked_until, prior_at, prior_warmup = tail
+                        fresh_check = (0 <= checked_at - prior_at < TAIL_TTL and
+                                       (checked_until >= end or (current and period not in ('daily', 'weekly'))))
+                        if (fresh_check or (expired_snapshot and prior_at >= expiry)) and (warmup is None or prior_warmup <= warmup):
+                            covered = tail_interval(intervals, observed)
+                            if covered is not None:
+                                hit, status = True, 'unconfirmed_tail'
                 if not hit:
                     status = 'partial' if intervals else 'miss'
-                    fresh = _completed(loader(), period, now)
+                    fresh = _completed(loader(), period, now, provider)
                     downloaded = len(fresh)
                     info = fresh.attrs.get('data_info', {}).copy()
                     # Each loader returns its complete available rolling series, before date slicing.
@@ -187,22 +241,37 @@ class MarketCache:
                             lower = min(lower, queried_start)
                         if warmup is not None:
                             info['cache_requested_warmup'] = warmup
-                    upper = UPPER_BOUND if _terminal(symbol, now) else cutoff
+                    upper = _observed_upper(last, period)
                     records = [(*key, _seconds(date), *map(float, row))
                                for date, row in zip(fresh.index, fresh[COLUMNS].itertuples(index=False, name=None))]
                     # Closed historical bars are immutable; repeated responses cannot overwrite them.
                     connection.executemany('INSERT OR IGNORE INTO contract_candles VALUES (?,?,?,?,?,?,?,?,?,?)', records)
+                    if BAR_END in fresh:
+                        clock_rows = [(*key, _seconds(date), _seconds(bar_end))
+                                      for date, bar_end in fresh[BAR_END].dropna().items()]
+                        connection.executemany('INSERT OR IGNORE INTO candle_ends VALUES (?,?,?,?,?)', clock_rows)
                     count = connection.execute('''SELECT COUNT(*) FROM contract_candles
                         WHERE provider=? AND symbol=? AND period=? AND timestamp BETWEEN ? AND ?''', (*key, first, last)).fetchone()[0]
-                    connection.execute('''INSERT INTO candle_coverage
-                        (provider,symbol,period,lower_bound,upper_bound,first_bar,last_bar,bar_count,metadata,checked_at)
-                        VALUES (?,?,?,?,?,?,?,?,?,?)''', (*key, lower, upper, first, last, count,
-                                                          json.dumps(info, ensure_ascii=False), time.time()))
+                    payload, recorded_at = json.dumps(info, ensure_ascii=False), time.time()
+                    changed = connection.execute('''UPDATE candle_coverage SET bar_count=?,metadata=?,checked_at=?
+                        WHERE provider=? AND symbol=? AND period=? AND lower_bound=? AND upper_bound=? AND first_bar=? AND last_bar=?''',
+                        (count, payload, recorded_at, *key, lower, upper, first, last)).rowcount
+                    if not changed:
+                        connection.execute('''INSERT INTO candle_coverage
+                            (provider,symbol,period,lower_bound,upper_bound,first_bar,last_bar,bar_count,metadata,checked_at)
+                            VALUES (?,?,?,?,?,?,?,?,?,?)''', (*key, lower, upper, first, last, count, payload, recorded_at))
                     connection.commit()
                     intervals, metadata, _ = self._state(connection, key)
                     covered = self._covered_interval(intervals, required_start, end)
                     if covered is None:
-                        raise ValueError('本地及第三方合约行情仍未完整覆盖所选区间，请缩短时间范围或更换周期；不会使用其他合约补齐')
+                        # A successful refresh can leave a holiday/session gap. Keep it
+                        # separate from observed coverage, and recheck active contracts.
+                        partial = tail_interval(intervals, upper)
+                        if partial is None:
+                            raise ValueError('本地及第三方合约行情未完整覆盖所选区间，请检查行情来源或缩短时间范围')
+                        covered, status = partial, 'unconfirmed_tail'
+                        connection.execute('INSERT OR REPLACE INTO candle_tail_checks VALUES (?,?,?,?,?,?,?)',
+                                           (*key, upper, end, checked_at, warmup if warmup is not None else LOWER_BOUND))
                 # Never concatenate disconnected rolling windows into indicator warmup.
                 where = 'provider=? AND symbol=? AND period=? AND timestamp>=? AND timestamp<?'
                 parameters = [*key, *covered]
@@ -214,11 +283,16 @@ class MarketCache:
                 if end_date and not full_series:
                     where += ' AND timestamp<?'
                     parameters.append(_seconds(_timestamp(end_date) + pd.Timedelta(days=1)))
-                rows = connection.execute(f'''SELECT timestamp,open,high,low,close,volume,open_interest
-                    FROM contract_candles WHERE {where} ORDER BY timestamp''', parameters).fetchall()
-            frame = pd.DataFrame([row[1:] for row in rows], columns=COLUMNS,
+                rows = connection.execute(f'''SELECT timestamp,open,high,low,close,volume,open_interest,
+                    (SELECT bar_end FROM candle_ends AS clock WHERE clock.provider=c.provider AND clock.symbol=c.symbol
+                     AND clock.period=c.period AND clock.timestamp=c.timestamp)
+                    FROM contract_candles AS c WHERE {where} ORDER BY timestamp''', parameters).fetchall()
+            frame = pd.DataFrame([row[1:-1] for row in rows], columns=COLUMNS,
                                  index=pd.DatetimeIndex(pd.to_datetime([row[0] for row in rows], unit='s')))
+            if any(row[-1] is not None for row in rows):
+                frame[BAR_END] = pd.to_datetime([row[-1] for row in rows], unit='s')
             metadata.update(cache_status=status, cache_downloaded_bars=downloaded,
+                            coverage_verified=status != 'unconfirmed_tail',
                             history_complete=covered[0] == LOWER_BOUND,
                             available_start=str(pd.Timestamp(first, unit='s')), available_end=str(pd.Timestamp(last, unit='s')))
             frame.attrs['data_info'] = metadata

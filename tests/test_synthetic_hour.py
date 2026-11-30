@@ -23,6 +23,7 @@ class SyntheticHourTests(unittest.TestCase):
         self.assertEqual(result['Volume'].tolist(), [12,12,12,9])
         self.assertEqual(result.loc['2026-11-16 10:00','Close'], data.loc['2026-11-16 11:10','Close'])
         self.assertEqual(result.loc['2026-11-16 11:15','Close'], data.loc['2026-11-16 14:10','Close'])
+        self.assertEqual(result['bar_end'].dt.strftime('%H:%M').tolist(), ['10:00','11:15','14:15','15:00'])
         partial = synthesize_hour(data,'JM2701',now='2026-11-16 11:10')
         self.assertEqual(partial.index.strftime('%H:%M').tolist(), ['09:00'])
         with self.assertRaisesRegex(ValueError, '存在缺失'):
@@ -46,6 +47,17 @@ class SyntheticHourTests(unittest.TestCase):
             result=fetch_data('JM2701',period='60',data_provider='tqsdk',synthesize_60=True)
         self.assertEqual(load.call_args.args[1], '5')
         self.assertEqual(result.attrs['data_info']['hourly_mode'], 'trading_time')
+
+    def test_sina_includes_midnight_end_label_without_leaking_bars_from_the_next_day(self):
+        index = pd.date_range('2025-06-16 23:05', periods=24, freq='5min', tz='Asia/Shanghai')
+        source = bars(index).rename_axis('datetime').reset_index().rename(columns=str.lower)
+        with patch('server.core.data_loader.ak.futures_zh_minute_sina', return_value=source) as load:
+            result = fetch_data('AU0', '60', start_date=pd.Timestamp('2025-06-16', tz='Asia/Shanghai'),
+                                end_date='2025-06-16', data_provider='akshare', synthesize_60=True)
+        load.assert_called_once_with(symbol='AU0', period='5')
+        self.assertEqual(result.index.tolist(), [pd.Timestamp('2025-06-16 23:00')])
+        self.assertEqual(result['bar_end'].iloc[0], pd.Timestamp('2025-06-17 00:00'))
+        self.assertEqual(result['Volume'].iloc[0], 12.)
 
     def test_loader_refuses_short_source_history_when_range_requested(self):
         index = pd.date_range('2026-11-16 09:00', periods=12, freq='5min')

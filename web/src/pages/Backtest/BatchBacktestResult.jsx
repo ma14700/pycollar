@@ -113,6 +113,7 @@ export default function BatchBacktestResult({ results, symbols = [], isFullScree
                                 <div className="batch-result-card-head">
                                     <div><span className="batch-result-symbol">{row.symbol}</span><span className="batch-result-name">{meta?.name?.match(/\(([^)]+)\)/)?.[1] || meta?.name || ''}</span></div>
                                     <Tag color={row.success ? 'green' : 'red'} icon={row.success ? <CheckCircleOutlined /> : <CloseCircleOutlined />}>{row.success ? '完成' : '失败'}</Tag>
+                                    {row.data?.data_info?.coverage_verified === false && <Tag color="warning">行情尾部未确认</Tag>}
                                 </div>
                                 <div className="batch-result-strategy">{strategyName(row.strategy)}</div>
                                 {row.success ? (

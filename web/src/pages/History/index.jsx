@@ -1,5 +1,5 @@
-import { loadHistoryRecords } from '../../utils/historyRecords';
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { loadArchivePage } from '../../utils/historyRecords';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Alert, Button, Card, DatePicker, Descriptions, Empty, Input, Modal, Popconfirm, Radio, Select, Space, Table, Tabs, Tag, Tooltip, message } from 'antd';
 import { ReloadOutlined, HistoryOutlined, DeleteOutlined, ArrowLeftOutlined, LineChartOutlined, SearchOutlined, TrophyOutlined, RiseOutlined, FundOutlined, EyeOutlined, SwapOutlined } from '@ant-design/icons';
 import axios from '../../utils/api.js';
@@ -10,18 +10,21 @@ import ChartPanel from '../../components/ChartPanel';
 import DataSourceInfo from '../../components/DataSourceInfo';
 import TradeLogDashboard from '../../components/TradeLogDashboard';
 import { AnalysisHero, AnalysisStat, AnalysisChart } from '../../components/AnalyticsUi';
-import { normalizeHistoryRecord, filterHistoryRecords, summarizeHistory, formatNumber, formatPercent, valueColor, finiteNumber, normalizedEquity } from '../../utils/backtestAnalytics';
+import { normalizeHistoryRecord, formatNumber, formatPercent, valueColor, finiteNumber, normalizedEquity } from '../../utils/backtestAnalytics';
 
 const savedTime = value => value === null ? '—' : new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
+const normalize = record => normalizeHistoryRecord({ ...record, strategyLabel: strategyNameMap[record.strategy_name] || record.strategy_name, symbolLabel: getSymbolLabel(record.symbol) });
 const tooltip = { trigger: 'item', renderMode: 'richText' };
 const parameterLabels = { entry_delay_bars: '开仓 K 线', exit_delay_bars: '平仓 K 线', fast_period: '快线周期', slow_period: '入场慢线周期', exit_period: '离场均线周期', fixed_size: '固定手数', size_mode: '开仓模式', margin_rate: '保证金率', contract_multiplier: '合约乘数', atr_period: 'ATR 周期', atr_multiplier: 'ATR 倍数', risk_per_trade: '单笔风险比例', equity_percent: '资金比例', start_date: '开始日期', end_date: '结束日期', optimal_entry: '开仓最优模式' };
 
 export default function HistoryPage() {
-    const [records, setRecords] = useState([]);
+    const [archive, setArchive] = useState(null);
+    const [sort, setSort] = useState({});
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [filters, setFilters] = useState({});
     const [selectedIds, setSelectedIds] = useState([]);
+    const [reloadTick, setReloadTick] = useState(0);
     const [viewing, setViewing] = useState(null);
     const [loadingId, setLoadingId] = useState(null);
     const [detailTab, setDetailTab] = useState('overview');
@@ -39,31 +42,31 @@ export default function HistoryPage() {
         backtest_request: { strategy_name:viewing.strategy_name, ...viewing.detail_data.backtest_request },
     } : null, [viewing]);
 
-    const loadRecords = async () => {
+    const loadRecords = useCallback(async () => {
         listRequest.current?.abort();
         const controller = new AbortController(); listRequest.current = controller;
         setLoading(true); setError('');
         try {
-            const data = await loadHistoryRecords(axios.get, controller.signal);
+            const {range, ...parameters} = filters;
+            const data = await loadArchivePage(axios.get, {page, limit:pageSize, ...parameters, ...sort}, controller.signal);
             if (controller.signal.aborted) return;
-            setRecords((Array.isArray(data) ? data : []).map(record => normalizeHistoryRecord({ ...record,
-                strategyLabel: strategyNameMap[record.strategy_name] || record.strategy_name,
-                symbolLabel: getSymbolLabel(record.symbol),
-            })));
+            if (page > 1 && page > Math.max(1, Math.ceil(data.total / pageSize))) {
+                setPage(Math.max(1, Math.ceil(data.total / pageSize)));
+                return;
+            }
+            setArchive(data);
         } catch { if (!controller.signal.aborted) setError('获取回测记录失败，请检查后端连接后重试。'); }
         finally { if (!controller.signal.aborted) setLoading(false); }
-    };
-    useEffect(() => { loadRecords(); return () => { detailRequest.current?.abort(); listRequest.current?.abort(); }; }, []);
-    const filtered = useMemo(() => filterHistoryRecords(records, filters), [records, filters]);
-    const summary = useMemo(() => summarizeHistory(filtered), [filtered]);
-    const ranked = useMemo(() => filtered.filter(record => record.returnPct !== null).sort((a, b) => b.returnPct - a.returnPct).slice(0, 12).reverse(), [filtered]);
-    const risks = useMemo(() => filtered.filter(record => record.returnPct !== null && record.drawdownPct !== null), [filtered]);
+    }, [filters,page,pageSize,sort]);
     useEffect(() => {
-        setSelectedIds(previous => {
-            const next = previous.filter(id => filtered.some(record => record.id === id));
-            return next.length === previous.length ? previous : next;
-        });
-    }, [filtered]);
+        const timer = setTimeout(loadRecords, 160);
+        return () => { clearTimeout(timer); listRequest.current?.abort(); };
+    }, [loadRecords, reloadTick]);
+    useEffect(() => () => detailRequest.current?.abort(), []);
+    const records = useMemo(() => (archive?.items || []).map(normalize), [archive]);
+    const ranked = useMemo(() => (archive?.ranking || []).map(normalize).reverse(), [archive]);
+    const risks = useMemo(() => (archive?.risk_sample || []).map(normalize), [archive]);
+    const summary = {...archive?.stats, best: ranked.at(-1)};
     const update = next => { setFilters(previous => ({ ...previous, ...next })); setPage(1); };
 
     const openDetail = async (id, tab = 'overview') => {
@@ -77,13 +80,13 @@ export default function HistoryPage() {
         finally { if (!controller.signal.aborted) setLoadingId(null); }
     };
     const deleteRecord = async id => {
-        try { await axios.delete(`/api/backtest/${id}`); message.success('记录已删除'); await loadRecords(); }
+        try { await axios.delete(`/api/backtest/${id}`); setSelectedIds(ids => ids.filter(value => value !== id)); message.success('记录已删除'); setReloadTick(tick => tick + 1); }
         catch { message.error('删除失败，请重试。'); }
     };
     const compareRecords = async () => {
         setCompareOpen(true); setCompareLoading(true); setComparisons([]); setCompareError('');
         const responses = await Promise.allSettled(selectedIds.map(id => axios.get(`/api/backtest/${id}`)));
-        const successful = responses.flatMap((response, index) => response.status === 'fulfilled' ? [{ ...records.find(record => record.id === selectedIds[index]), detail: response.value.data }] : []);
+        const successful = responses.flatMap(response => response.status === 'fulfilled' ? [{ ...normalize({...response.value.data, ...response.value.data.metrics}), detail: response.value.data }] : []);
         setComparisons(successful);
         if (successful.length !== selectedIds.length) setCompareError('部分回测详情读取失败，当前仅展示成功读取的记录。');
         setCompareLoading(false);
@@ -117,13 +120,13 @@ export default function HistoryPage() {
         dataZoom: [{ type: 'inside' }, { type: 'slider', height: 15, bottom: 4 }], series: comparisonSeries,
     };
     const columns = [
-        { title: '回测记录', key: 'record', width: 260, render: (_, record) => <><button className="analysis-record-title" onClick={() => openDetail(record.id)}>{record.strategyLabel}</button><div className="analysis-muted" style={{ marginTop: 5 }}>#{record.id} · {record.symbolLabel} <Tag style={{ marginLeft: 6 }}>{periodMap[record.period] || record.period}</Tag></div></> },
-        { title: '收益率', dataIndex: 'returnPct', width: 125, align: 'right', sorter: (a, b) => (a.returnPct ?? -Infinity) - (b.returnPct ?? -Infinity), render: value => <span className="analysis-num" style={{ color: valueColor(value) }}>{formatPercent(value)}</span> },
-        { title: '净利润', dataIndex: 'netProfit', width: 140, align: 'right', sorter: (a, b) => (a.netProfit ?? -Infinity) - (b.netProfit ?? -Infinity), render: value => <span className="analysis-num" style={{ color: valueColor(value) }}>{formatNumber(value)}</span> },
-        { title: '最大回撤', dataIndex: 'drawdownPct', width: 110, align: 'right', sorter: (a, b) => (a.drawdownPct ?? Infinity) - (b.drawdownPct ?? Infinity), render: value => <span style={{ color: '#b68b3e' }}>{formatPercent(value)}</span> },
+        { title: '回测记录', key: 'record', width: 260, fixed: 'left', rowScope: 'row', render: (_, record) => <><button className="analysis-record-title" onClick={() => openDetail(record.id)}>{record.strategyLabel}</button><div className="analysis-muted" style={{ marginTop: 5 }}>#{record.id} · {record.symbolLabel} <Tag style={{ marginLeft: 6 }}>{periodMap[record.period] || record.period}</Tag></div></> },
+        { title: '收益率', dataIndex: 'returnPct', width: 125, align: 'right', sorter: true, sortOrder: sort.sort === 'returnPct' ? (sort.direction === 'asc' ? 'ascend' : 'descend') : null, render: value => <span className="analysis-num" style={{ color: valueColor(value) }}>{formatPercent(value)}</span> },
+        { title: '净利润', dataIndex: 'netProfit', width: 140, align: 'right', sorter: true, sortOrder: sort.sort === 'netProfit' ? (sort.direction === 'asc' ? 'ascend' : 'descend') : null, render: value => <span className="analysis-num" style={{ color: valueColor(value) }}>{formatNumber(value)}</span> },
+        { title: '最大回撤', dataIndex: 'drawdownPct', width: 110, align: 'right', sorter: true, sortOrder: sort.sort === 'drawdownPct' ? (sort.direction === 'asc' ? 'ascend' : 'descend') : null, render: value => <span style={{ color: '#b68b3e' }}>{formatPercent(value)}</span> },
         { title: '胜率', dataIndex: 'winRatePct', width: 140, render: value => value === null ? '—' : <div className="analysis-win-rate"><span className="analysis-win-track"><span style={{ width: `${Math.min(100, Math.max(0, value))}%` }} /></span><span>{formatNumber(value, 1)}%</span></div> },
         { title: '交易次数', dataIndex: 'total_trades', width: 90, align: 'right', render: value => formatNumber(value, 0) },
-        { title: '保存时间 · 北京', dataIndex: 'savedAt', width: 165, sorter: (a, b) => (a.savedAt ?? 0) - (b.savedAt ?? 0), render: value => <span className="analysis-muted">{savedTime(value)}</span> },
+        { title: '保存时间 · 北京', dataIndex: 'savedAt', width: 165, sorter: true, sortOrder: sort.sort === 'savedAt' ? (sort.direction === 'asc' ? 'ascend' : 'descend') : null, render: value => <span className="analysis-muted">{savedTime(value)}</span> },
         { title: '操作', key: 'action', fixed: 'right', width: 155, render: (_, record) => <Space size={4}>
             <Button type="text" size="small" icon={<EyeOutlined />} loading={loadingId === record.id} onClick={() => openDetail(record.id)}>详情</Button>
             <Tooltip title="交易复盘"><Button type="text" size="small" aria-label={`查看记录 ${record.id} 的日志`} icon={<HistoryOutlined />} onClick={() => openDetail(record.id, 'logs')} /></Tooltip>
@@ -153,33 +156,42 @@ export default function HistoryPage() {
 
     return <div className="analysis-page">
         <AnalysisHero icon={<HistoryOutlined />} eyebrow="策略研究 / 回测档案" title="回测历史记录" description="比较收益与风险，筛选值得进一步复盘的策略。"
-            extra={<><Tag color="blue">{records.length} 条已保存记录</Tag><Button icon={<ReloadOutlined />} loading={loading} onClick={loadRecords}>刷新记录</Button></>} />
+            extra={<><Tag color="blue">{archive?.archive_total ?? '—'} 条已保存记录</Tag><Button icon={<ReloadOutlined />} loading={loading} onClick={loadRecords}>刷新记录</Button></>} />
         {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 20 }} />}
         <div className="analysis-stats">
-            <AnalysisStat title="当前回测记录" value={formatNumber(summary.count, 0)} detail={`覆盖 ${new Set(filtered.map(record => record.symbol)).size} 个品种`} icon={<HistoryOutlined />} loading={loading} />
-            <AnalysisStat title="盈利记录占比" value={formatPercent(summary.profitablePct)} detail={`${summary.profitable} 条盈利 / ${summary.known} 条可统计记录`} icon={<RiseOutlined />} color="#8b70d4" loading={loading} />
+            <AnalysisStat title="当前回测记录" value={formatNumber(summary.count, 0)} detail={`覆盖 ${summary.symbols ?? 0} 个品种`} icon={<HistoryOutlined />} loading={loading} />
+            <AnalysisStat title="盈利记录占比" value={formatPercent(summary.profitablePct)} detail={`${summary.profitable ?? 0} 条盈利 / ${summary.known ?? 0} 条可统计记录`} icon={<RiseOutlined />} color="#8b70d4" loading={loading} />
             <AnalysisStat title="平均单次收益率" value={formatPercent(summary.averageReturn)} detail="当前筛选记录的等权平均" icon={<LineChartOutlined />} color={valueColor(summary.averageReturn)} loading={loading} />
             <AnalysisStat title="最佳单次收益率" value={formatPercent(summary.best?.returnPct)} detail={summary.best ? `#${summary.best.id} · ${summary.best.symbolLabel}` : '暂无可统计的收益数据'} icon={<TrophyOutlined />} color={valueColor(summary.best?.returnPct)} loading={loading} />
         </div>
         <div className="analysis-filter-card"><div className="analysis-filters">
-            <Input className="analysis-filter-query" prefix={<SearchOutlined style={{ color: '#94a3b8' }} />} placeholder="搜索策略、合约代码或记录编号" allowClear value={filters.query || ''} onChange={event => update({ query: event.target.value })} />
-            <Select aria-label="历史策略" placeholder="全部策略" style={{ width: 210 }} allowClear value={filters.strategy} onChange={strategy => update({ strategy })} options={[...new Set(records.map(record => record.strategy_name))].map(value => ({ value, label: strategyNameMap[value] || value }))} />
-            <Select aria-label="历史品种" placeholder="全部合约 / 品种" style={{ width: 190 }} showSearch optionFilterProp="label" allowClear value={filters.symbol} onChange={symbol => update({ symbol })} options={[...new Set(records.map(record => record.symbol))].map(value => ({ value, label: getSymbolLabel(value) }))} />
+            <Input className="analysis-filter-query" prefix={<SearchOutlined style={{ color: '#94a3b8' }} />} placeholder="搜索策略、合约代码或记录编号" maxLength={100} allowClear value={filters.query || ''} onChange={event => update({ query: event.target.value })} />
+            <Select aria-label="历史策略" placeholder="全部策略" style={{ width: 210 }} allowClear value={filters.strategy} onChange={strategy => update({ strategy })} options={(archive?.strategies || []).map(value => ({ value, label: strategyNameMap[value] || value }))} />
+            <Select aria-label="历史品种" placeholder="全部合约 / 品种" style={{ width: 190 }} showSearch optionFilterProp="label" allowClear value={filters.symbol} onChange={symbol => update({ symbol })} options={(archive?.symbols || []).map(value => ({ value, label: getSymbolLabel(value) }))} />
             <Select aria-label="盈亏结果" placeholder="全部盈亏" style={{ width: 120 }} allowClear value={filters.outcome} onChange={outcome => update({ outcome })} options={[{ value: 'profit', label: '盈利' }, { value: 'loss', label: '亏损' }, { value: 'flat', label: '持平' }]} />
             <DatePicker.RangePicker aria-label="记录保存日期" value={filters.range || null} onChange={range => update({ range, start: range?.[0]?.format('YYYY-MM-DD'), end: range?.[1]?.format('YYYY-MM-DD') })} />
             <Button type="text" onClick={() => { setFilters({}); setPage(1); }}>重置</Button>
         </div></div>
         <div className="analysis-charts">
             <AnalysisChart title="收益率排名" subtitle="当前筛选中收益率最高的 12 条记录 · 点击条形查看详情" option={rankOption} hasData={ranked.length > 0} height={300} onEvents={chartEvents} loading={loading} />
-            <AnalysisChart title="收益与回撤" subtitle="同等收益下，越靠左代表历史最大回撤越小" option={riskOption} hasData={risks.length > 0} height={300} onEvents={chartEvents} loading={loading} />
+            <AnalysisChart title="收益与回撤" subtitle="当前筛选中最近 200 条有数据的记录，越靠左回撤越小" option={riskOption} hasData={risks.length > 0} height={300} onEvents={chartEvents} loading={loading} />
         </div>
         <div className="analysis-note">统计与图表基于当前筛选。每条回测独立计算，平均收益率不代表组合收益；保存日期以北京时间显示。</div>
         <Card variant="borderless" className="analysis-card" title={<div className="analysis-card-title">回测档案<small>勾选 2～4 条记录，对比以各自初始资金为基准的权益收益率</small></div>}
             extra={<Button type="primary" icon={<SwapOutlined />} disabled={selectedIds.length < 2} onClick={compareRecords}>对比所选{selectedIds.length ? ` (${selectedIds.length}/4)` : ''}</Button>}>
-            <Table className="analysis-table" rowKey="id" loading={loading} dataSource={filtered} columns={columns} scroll={{ x: 1340 }}
-                rowSelection={{ selectedRowKeys: selectedIds, onChange: keys => setSelectedIds(keys.slice(0, 4)), getCheckboxProps: record => ({ disabled: selectedIds.length >= 4 && !selectedIds.includes(record.id) }) }}
-                pagination={{ current: page, pageSize, showSizeChanger: true, pageSizeOptions: [10, 20, 50], showTotal: total => `共 ${total} 条记录`, onChange: (nextPage, size) => { setPage(nextPage); setPageSize(size); } }}
-                locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={records.length ? '没有符合筛选条件的回测记录' : '暂无保存的回测，请先运行并保存一次回测'} /> }} />
+            <Table className="analysis-table" rowKey="id" sticky loading={loading} dataSource={records} columns={columns} scroll={{ x: 1340 }}
+                rowSelection={{ preserveSelectedRowKeys: true, selectedRowKeys: selectedIds, onChange: keys => setSelectedIds(keys.slice(0, 4)), getCheckboxProps: record => ({ disabled: selectedIds.length >= 4 && !selectedIds.includes(record.id) }) }}
+                pagination={{ current: page, pageSize, total: archive?.total || 0, showSizeChanger: true, pageSizeOptions: [10, 20, 50], showTotal: total => `共 ${total} 条记录` }}
+                onChange={(pagination, _, sorter, extra) => {
+                    if (extra.action === 'sort') {
+                        setSort(sorter.order ? {sort:sorter.field, direction:sorter.order === 'ascend' ? 'asc' : 'desc'} : {});
+                        setPage(1);
+                    } else if (extra.action === 'paginate') {
+                        setPage(pagination.pageSize === pageSize ? pagination.current : 1);
+                        setPageSize(pagination.pageSize);
+                    }
+                }}
+                locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={archive?.archive_total ? '没有符合筛选条件的回测记录' : '暂无保存的回测，请先运行并保存一次回测'} /> }} />
         </Card>
         <Modal title="回测对比" open={compareOpen} onCancel={() => setCompareOpen(false)} footer={<Button onClick={() => setCompareOpen(false)}>关闭</Button>} width={1100} destroyOnClose>
             {compareError && <Alert type="warning" showIcon message={compareError} style={{ marginBottom: 16 }} />}

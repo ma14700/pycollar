@@ -1,5 +1,4 @@
 import backtrader as bt
-import datetime
 from .strategy_base import BaseStrategy
 from .strategy_rr3 import MA20MA55RR3Strategy
 from .strategy_dkx import DKX, DKXStrategy, DKXFixedTPSLStrategy, DKXPartialTakeProfitStrategy
@@ -461,17 +460,8 @@ class MA20MA55PointExitStrategy(DualMAFixedTPSLStrategy):
             self.place_sl_tp_orders(self.position.price, self.position.size)
 
     def pre_next(self):
-        if not self.p.disable_auto_close:
-            near_end = self.data.buflen() > 0 and len(self.data) >= self.data.buflen() - 1
-            if self.p.end_date:
-                end = self.p.end_date
-                if isinstance(end, str):
-                    end = datetime.datetime.strptime(end, '%Y-%m-%d').date()
-                if isinstance(end, datetime.datetime):
-                    end = end.date()
-                near_end = near_end or self.data.datetime.date(0) >= end
-            if near_end:
-                self.cancel_sl_tp()
+        if not self.p.disable_auto_close and self.at_backtest_end():
+            self.cancel_sl_tp()
         return super().pre_next()
 
 

@@ -25,6 +25,39 @@ const task = symbol => ({ payload: { symbol, period: 'daily', data_provider: 'tq
     start_date: '2025-12-01', end_date: '2026-04-23' }, symbolName: 'Example' });
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
+test('a resumed batch registers the whole plan and keeps its snapshot ID for pending requests', async () => {
+    const batchId = '50dba6bd-9f2b-4c61-9bfc-eebf529c2bb5';
+    const queue = [task('JM2605'), task('JM2701')];
+    const previous = {tasks:queue,batchId,items:[{symbol:'JM2605',success:true,data:{}}]};
+    const calls = [];
+    const store = createBacktestTask(async (payload,id) => { calls.push(['run',payload.symbol,id]); return {}; },
+        Date.now, {load:async()=>previous,save:async()=>{}}, async (id,tasks)=>calls.push(['plan',id,tasks.map(t=>t.symbol)]));
+    await store.resume();
+    assert.deepEqual(calls,[['plan',batchId,['JM2605','JM2701']],['run','JM2701',batchId]]);
+});
+
+test('refresh recovers saved items and only sends the remaining requests', async () => {
+    let saved = {tasks: [task('JM2605'), task('JM2701')], startedAt: 100,
+        items: [{symbol:'JM2605', success:true, data:{metrics:{net_profit:12}}}]};
+    const checkpoint = {load: async () => saved, save: async value => { saved = structuredClone(value); }};
+    const seen = [];
+    const request = async payload => { seen.push(payload.symbol); return {metrics:{net_profit:30}}; };
+    const reopened = createBacktestTask(request, () => 200, checkpoint);
+    await reopened.resume();
+    assert.deepEqual(seen, ['JM2701']);
+    assert.equal(reopened.getSnapshot().activeRun.startedAt, 100);
+    assert.equal(reopened.getSnapshot().results.items[0].data.metrics.net_profit, 12);
+    const secondRefresh = createBacktestTask(request, () => 300, checkpoint);
+    const transitions = [];
+    secondRefresh.subscribe(() => transitions.push(secondRefresh.getSnapshot().loading));
+    await secondRefresh.resume();
+    assert.deepEqual(seen, ['JM2701']);
+    assert.equal(secondRefresh.getSnapshot().results.items[1].data.metrics.net_profit, 30);
+    assert.equal(secondRefresh.getSnapshot().activeRun.finishedAt, 200);
+    assert.equal(secondRefresh.getSnapshot().activeRun.restored, true);
+    assert.deepEqual(transitions, [false]);
+});
+
 test('single request survives route unsubscribe and is available when the route subscribes again', async () => {
     const response = deferred();
     let calls = 0, updates = 0;

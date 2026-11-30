@@ -1,9 +1,8 @@
 import React from 'react';
-import { Alert, Col, Form, Input, Radio, Row, Select, Switch, Tooltip } from 'antd';
-import { SafetyCertificateOutlined } from '@ant-design/icons';
+import { Alert, Col, Form, Input, Radio, Row, Select, Switch, InputNumber } from 'antd';
 import RiskRewardInputs from '../../components/RiskRewardInputs';
 import PointExitInputs from '../../components/PointExitInputs';
-import { strategyOptions, isFixedMA144Strategy, isMA55144Strategy } from '../../utils/backtestStrategies';
+import { strategyOptions, isFixedMA144Strategy, isMA55144Strategy, OPTIMIZABLE_STRATEGIES } from '../../utils/backtestStrategies';
 import { getMA144ExitStrategy } from '../../utils/ma144ExitStrategies';
 
 const { Option } = Select;
@@ -47,14 +46,6 @@ const FLEXIBLE_SIZE_STRATEGIES = new Set([
   'MA5MA20CrossoverStrategy',
   'MA5MA55CrossoverStrategy',
   'MA20MA60CrossoverStrategy',
-]);
-
-const OPTIMIZABLE_STRATEGIES = new Set([
-  'TrendFollowingStrategy',
-  'MA55BreakoutStrategy',
-  'DKXStrategy',
-  'DKXPartialTakeProfitStrategy',
-  'DKXFixedTPSLStrategy',
 ]);
 
 export default function StrategyConfigFields({
@@ -421,25 +412,27 @@ export default function StrategyConfigFields({
         <Input type="number" step="0.01" max={1} min={0.01} />
       </Form.Item>
 
-      <Form.Item name="optimal_entry" label="开仓最优模式" valuePropName="checked" initialValue={false}>
-        <div style={{ display: 'flex', alignItems: 'center' }}>
-          <Switch />
-          <Tooltip title="开启后，所有开仓、平仓、反手操作均以当前策略所选K线的中间点位 [(High+Low)/2] 作为执行价格（开启CheatOnOpen模式以确保成交）。">
-            <span style={{ marginLeft: 8, fontSize: '12px', color: 'var(--text-muted)', cursor: 'pointer' }}>
-              <SafetyCertificateOutlined style={{ marginRight: 4 }} />
-              说明
-            </span>
-          </Tooltip>
-        </div>
-      </Form.Item>
+      <Row gutter={10}>
+        <Col xs={24} md={8}><Form.Item name="commission_percent" label="单边手续费率 (%)" initialValue={0.01}>
+          <InputNumber min={0} max={100} step={0.01} style={{ width: '100%' }} />
+        </Form.Item></Col>
+        <Col xs={24} md={8}><Form.Item name="commission_per_lot" label="单边固定费 (元/手)" initialValue={0}
+          tooltip="成交额比例手续费与每手固定费相加。仅按手收费时，把手续费率设为 0。">
+          <InputNumber min={0} step={0.1} style={{ width: '100%' }} />
+        </Form.Item></Col>
+        <Col xs={24} md={8}><Form.Item name="slippage_percent" label="滑点率 (%)" initialValue={0}
+          tooltip="买入向上、卖出向下调整，成交价受 K 线高低和委托限价约束。">
+          <InputNumber min={0} max={100} step={0.01} style={{ width: '100%' }} />
+        </Form.Item></Col>
+      </Row>
 
       <Form.Item name="contract_multiplier" label="合约乘数" hidden>
         <Input type="number" />
       </Form.Item>
       {!isRR3Strategy && strategyType !== 'MA20MA55RiskRewardStrategy' && <Form.Item name="atr_period" hidden><Input /></Form.Item>}
 
-      <Form.Item label="自动优化 (若收益<20%)" tooltip="当区间总收益率低于20%时，对支持的策略尝试参数搜索，仅展示优于原参数的结果。同一区间筛选不代表未来收益。">
-        <Switch checked={autoOptimize} onChange={setAutoOptimize} disabled={!OPTIMIZABLE_STRATEGIES.has(strategyType)} />
+      <Form.Item label="自动优化 + 样本外验证" tooltip="按时间切分，前约 70% 选参数，后约 30% 独立对比原参数和候选参数。全区间原报告保留。">
+        <Switch checked={OPTIMIZABLE_STRATEGIES.has(strategyType) && autoOptimize} onChange={setAutoOptimize} disabled={!OPTIMIZABLE_STRATEGIES.has(strategyType)} />
       </Form.Item>
     </>
   );

@@ -1,6 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadHistoryRecords } from '../src/utils/historyRecords.js';
+import { loadArchivePage, loadHistoryRecords } from '../src/utils/historyRecords.js';
+
+test('one archive request carries paging and product-name aliases without pulling subsequent pages', async () => {
+    const controller = new AbortController();
+    const calls = [];
+    const result = await loadArchivePage(async (...args) => { calls.push(args); return {data:{items:[{id:7}],total:80}}; },
+        {query:'焦煤',page:2,limit:10,charts:false},controller.signal);
+    assert.equal(calls.length,1);
+    assert.equal(calls[0][0],'/api/backtest/archive');
+    assert.deepEqual(calls[0][1].params.getAll('alias_symbols'),['JM']);
+    assert.equal(calls[0][1].params.get('page'),'2');
+    assert.equal(calls[0][1].params.get('charts'),'false');
+    assert.equal(calls[0][1].signal,controller.signal);
+    assert.equal(result.total,80);
+});
 
 test('history collects every summary page for global filtering and rankings', async () => {
   const cursors = [];

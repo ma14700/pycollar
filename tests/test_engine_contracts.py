@@ -9,10 +9,13 @@ import unittest
 from unittest.mock import patch
 
 import pandas as pd
+import backtrader as bt
 from sqlalchemy import create_engine, text
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'server'))
 from core.engine import BacktestEngine
+from core.accounting import configure_accounting
+from core.constants import get_multiplier
 from core.parameters import execution_options
 from core.result_window import result_window
 from core.migrations import upgrade_database, schema_version
@@ -27,7 +30,7 @@ class ExecutionOptionsTests(unittest.TestCase):
             with self.assertRaises(ValueError): execution_options({'optimal_entry': value})
 
     def test_invalid_parameters_fail_before_market_data_fetch(self):
-        for params in [{'optimal_entry': 'no'}, {'fast_period': -1}, {'slow_period': True}, {'print_log': 1}]:
+        for params in [{'optimal_entry': 'no'}, {'optimal_entry': True}, {'fast_period': -1}, {'slow_period': True}, {'print_log': 1}]:
             with patch('core.engine.fetch_data') as fetch:
                 result = BacktestEngine().run('JM0', 'daily', params)
             self.assertIn('error', result)
@@ -46,6 +49,19 @@ class ExecutionOptionsTests(unittest.TestCase):
         self.assertNotIn('error', result)
         self.assertIs(result['execution_info']['optimal_entry'], False)
         self.assertNotIn('optimal_entry', result['strategy_info']['params'])
+
+    def test_known_futures_spec_overrides_stale_client_multiplier_and_applies_costs(self):
+        self.assertEqual([get_multiplier(code) for code in ('JD2701', 'BR0', 'FB0')], [10, 5, 10])
+        broker = bt.brokers.BackBroker()
+        terms = configure_accounting(broker, {'contract_multiplier': 10, 'commission_rate': 0.001,
+                                              'commission_per_lot': 3, 'slippage_rate': 0.002}, 'futures')
+        self.assertEqual(terms.getcommission(2, 100), 8)
+        self.assertEqual(broker.p.slip_perc, 0.002)
+        df = pd.DataFrame({'Open': 100., 'High': 101., 'Low': 99., 'Close': 100., 'Volume': 1},
+                          index=pd.date_range('2025-01-01', periods=85))
+        with patch('core.engine.fetch_data', return_value=df), contextlib.redirect_stdout(io.StringIO()):
+            result = BacktestEngine().run('JD0', 'daily', {'contract_multiplier': 500, 'print_log': False})
+        self.assertEqual(result['metrics']['contract_multiplier'], 10)
 
 
 class ResultWindowTests(unittest.TestCase):

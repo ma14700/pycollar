@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildReplayDaily,buildReplayHourly,buildReplayWeekly,buildWeightedReplayWeekly,candleRange,replayRangeAverage,replayTradingDay} from '../src/utils/replayDaily.js';
+
+test('weekly reference uses completed bars even when both feeds share a start label', () => {
+    const daily={dates:['2026-11-19','2026-11-20'],ohlc:[[100,104,98,105],[104,106,103,108]]};
+    const weighted={dates:['2026-11-20 10:00:00','2026-11-20 11:15:00'],bar_end_ms:[1000,2000],
+        ohlc:[[104,105,100,106],[105,999,104,999]]};
+    const available=buildWeightedReplayWeekly(daily,weighted,'2026-11-20 11:15:00',false,1500);
+    assert.equal(available.currentBars,1);
+    assert.equal(available.ohlc.at(-1)[1],105);
+    assert.equal(buildWeightedReplayWeekly(daily,weighted,'2026-11-20 11:15:00',false,2000).ohlc.at(-1)[1],999);
+    assert.equal(buildWeightedReplayWeekly(daily,null,'2026-11-20 11:15:00',false,1500).currentBars,0);
+});
 import {calculateDkx} from '../src/utils/dkx.js';
 import api from '../src/utils/api.js';
 import {captureNoteChart,recoverNoteCharts} from '../src/utils/replayNoteCharts.js';
@@ -40,6 +51,9 @@ test('old notes recover daily and weekly prices only through the recorded replay
         assert.equal(charts.main.ma55.at(-1),101);
         assert.deepEqual(charts.daily.ohlc.at(-1),[100,104,98,106]);
         assert.deepEqual(charts.weekly.ohlc.at(-1),[90,104,89,105]);
+        api.defaults.adapter=async config=>({data:config.url.endsWith('/daily')?daily:{dates,ohlc,bar_end_ms:[1000,2000,3000]}});
+        const timed=await recoverNoteCharts({...snapshot,candle_end_ms:1500},new AbortController().signal);
+        assert.deepEqual(timed.weekly.ohlc.at(-1),[90,102,89,103]);
     } finally { api.defaults.adapter=adapter; }
 });
 
@@ -233,7 +247,7 @@ test('Sina bar-end replay does not include a weighted bar starting at the same t
     assert.deepEqual(next.ohlc.at(-1),[200,213,198,218]);
     assert.equal(next.currentBars,2);
     const fiveMinute={...weighted,dates:['2026-11-23 09:00:00','2026-11-23 09:05:00']};
-    const partial=buildWeightedReplayWeekly(daily,fiveMinute,'2026-11-23 09:05:00',true,5);
+    const partial=buildWeightedReplayWeekly(daily,fiveMinute,'2026-11-23 09:05:00',true,undefined,5);
     assert.deepEqual(partial.ohlc.at(-1),[200,206,198,208]);
     assert.equal(partial.currentBars,1);
 });

@@ -17,7 +17,7 @@ import { contractWindow, applyContractBacktest, normalizeContractMonths, buildBa
 import BacktestLoading from '../../components/BacktestLoading';
 import ContractMonthLabel from '../../components/ContractMonthLabel';
 import { defaultTradingSymbol } from '../../utils/tradingDefaults';
-import { strategyParameterKeys, pickStrategyParameters, defaultStrategyParameters, buildStrategyParameters, isFixedMA144Strategy, isMA55144Strategy } from '../../utils/backtestStrategies';
+import { strategyParameterKeys, pickStrategyParameters, defaultStrategyParameters, buildStrategyParameters, isFixedMA144Strategy, isMA55144Strategy, OPTIMIZABLE_STRATEGIES } from '../../utils/backtestStrategies';
 
 import SingleBacktestResult from './SingleBacktestResult';
 import BatchBacktestResult from './BatchBacktestResult';
@@ -282,17 +282,18 @@ const BacktestPage = () => {
       if (!selectedStrategies.length) throw new Error('请至少选择一个策略');
       const configs = { ...strategyConfigs, [strategyType]: pickStrategyParameters(values) };
       setStrategyConfigs(configs);
-      const tasks = selectedStrategies.flatMap(name => {
+      const strategyParameters = selectedStrategies.map(name => {
           const strategyValues = { ...values, ...defaultStrategyParameters(name), ...configs[name] };
-          const params = buildStrategyParameters(name, strategyValues);
-          return targets.map(target => {
+          return {name, params:buildStrategyParameters(name, strategyValues)};
+      });
+      const tasks = targets.flatMap(target => strategyParameters.map(({name, params}) => {
               const symbolObj = symbols.find(item => item.code === target.base_symbol);
               let payload = {
                   symbol: target.base_symbol, period: values.period, market_type: values.market_type || 'futures',
                   data_source: values.data_source || 'main', synthesize_60: values.synthesize_60 || false,
                   data_provider: values.data_provider || (values.market_type === 'stock' ? 'akshare' : 'tqsdk'),
                   strategy_name: name, strategy_params: { ...params, contract_multiplier: symbolObj?.multiplier || values.contract_multiplier || 1 },
-                  initial_cash: Number(values.initial_cash || 1000000), auto_optimize: isFixedMA144Strategy(name) || isMA55144Strategy(name) || ['MA20MA60DailyMACDStrategy','MA20MA55RR3Strategy'].includes(name) ? false : autoOptimize,
+                  initial_cash: Number(values.initial_cash || 1000000), auto_optimize: OPTIMIZABLE_STRATEGIES.has(name) && autoOptimize,
               };
               if (values.date_range?.length === 2) {
                   payload.start_date = values.date_range[0].format('YYYY-MM-DD');
@@ -300,8 +301,7 @@ const BacktestPage = () => {
               }
               payload = applyContractBacktest(payload, target.contract_month);
               return { payload, symbolName: symbolObj?.name };
-          });
-      });
+      }));
       setCurrentParams(tasks[0].payload.strategy_params);
       setSavedFormValues({ ...values });
       await startBacktest({ tasks, strategy: selectedStrategies.length > 1 ? '多策略回测' : strategyType, period: values.period,
@@ -386,10 +386,12 @@ const BacktestPage = () => {
                 >
                     <Select disabled={selectedMarket === 'stock' || contractMode} onChange={(value) => fetchQuote(form.getFieldValue('symbol'), { data_source: value })}>
                     <Option value="main">{contractMode ? '具体合约' : '主力连续'}</Option>
-                    <Option value="weighted">{selectedProvider === 'tqsdk' ? '加权指数（天勤）' : '加权指数'}</Option>
+                    <Option value="weighted" disabled={selectedProvider === 'akshare'}>{selectedProvider === 'tqsdk' ? '加权指数（天勤）' : '加权指数'}</Option>
                     </Select>
                 </Form.Item>
 
+                {selectedMarket === 'futures' && selectedProvider === 'akshare' && selectedSource === 'weighted' && !contractMode &&
+                    <Alert type="warning" showIcon message="新浪未提供可确认的加权指数；请选择主力连续，或切换天勤 / 掘金。" />}
                 {selectedMarket === 'futures' && selectedProvider === 'tqsdk' && selectedSource === 'weighted' && !contractMode &&
                     <Alert type="info" showIcon style={{ marginBottom: 16 }}
                         message="天勤加权指数回测"
@@ -572,7 +574,7 @@ const BacktestPage = () => {
                         <div style={{ display: 'flex', justifyContent: 'center', gap: 16, fontSize: 12, color: 'var(--text-muted)', flexWrap: 'wrap' }}>
                             <span><DashboardOutlined style={{ marginRight: 4, color: 'var(--brand)' }} />多维绩效</span>
                             <span><LineChartOutlined style={{ marginRight: 4, color: 'var(--brand)' }} />权益与回撤联动</span>
-                            <span><SafetyCertificateOutlined style={{ marginRight: 4, color: 'var(--brand)' }} />v2 保证金口径</span>
+                            <span><SafetyCertificateOutlined style={{ marginRight: 4, color: 'var(--brand)' }} />保证金口径</span>
                         </div>
                     </div>
                 </div>

@@ -55,7 +55,8 @@ def segment(df, mean, scale):
 
 def find_similar_candles(df, window_size=50, top_k=5, min_similarity=0,
                          continuation_bars=20, target_end=None,
-                         search_start=None, search_end=None, ma_periods=None, scope_start=None):
+                         search_start=None, search_end=None, ma_periods=None, scope_start=None,
+                         exclude_overlapping_samples=False):
     if ma_periods is not None and (not isinstance(ma_periods, (list, tuple)) or
             any(type(period) is not int or period not in COMPARISON_MA_PERIODS for period in ma_periods)):
         raise ValueError('辅助对比均线仅支持 MA20、MA60、MA144')
@@ -154,8 +155,10 @@ def find_similar_candles(df, window_size=50, top_k=5, min_similarity=0,
 
     candidates.sort(key=lambda item: (-item[1], item[0]))
     selected = []
+    sample_bars = window_size + continuation_bars
+    min_spacing = sample_bars if exclude_overlapping_samples else window_size
     for pos, score in candidates:
-        if any(abs(pos - previous[0]) < window_size for previous in selected):
+        if any(abs(pos - previous[0]) < min_spacing for previous in selected):
             continue
         selected.append((pos, score))
         if len(selected) >= top_k:
@@ -169,6 +172,8 @@ def find_similar_candles(df, window_size=50, top_k=5, min_similarity=0,
         following = df.iloc[pos + window_size:pos + window_size + continuation_bars]
         match.update({
             'rank': rank, 'similarity': round(score, 2),
+            'overlapping_ranks': [i for i, (other, _) in enumerate(selected, 1) if i != rank
+                                  and abs(other - pos) < sample_bars],
             'following': segment(following, mean, scale),
             'following_return_pct': round(float((following.Close.iloc[-1] / history.Close.iloc[-1] - 1) * 100), 4) if len(following) else None,
         })
@@ -180,7 +185,7 @@ def find_similar_candles(df, window_size=50, top_k=5, min_similarity=0,
         'qualifying_windows': len(candidates),
         'parameters': {'window_size': window_size, 'top_k': top_k,
                        'min_similarity': min_similarity, 'continuation_bars': continuation_bars,
-                       'ma_periods': ma_periods},
+                       'ma_periods': ma_periods, 'exclude_overlapping_samples': exclude_overlapping_samples},
         'method': ('开高低收按各窗口收盘均值和波动统一标准化，距离越小分数越高；收盘权重45%，开盘15%，最高最低各20%。' +
                    (f' 综合评分中 K 线占50%，所选均线（{"、".join(f"MA{p}" for p in ma_periods)}）合计占50%且等权；均线与价格共用标准化尺度，比较形态及相对位置，历史预热不足的窗口不参与排名。' if ma_periods else '')),
         'message': f'找到 {len(matches)} 段互不重叠的历史走势' if matches else '没有找到达到门槛的历史走势，可降低门槛或调整根数、范围。',

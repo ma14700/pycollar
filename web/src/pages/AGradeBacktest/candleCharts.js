@@ -95,8 +95,8 @@ function tradePoints(dates, trades, focused, palette) {
       },
       {
         name: `#${trade.id}${trade.reason === 'OPEN' ? '估值' : '出场'}`, coord: [exitTime, trade.exit_price],
-        value: `${trade.r_mult > 0 ? '+' : ''}${trade.r_mult}R`, symbolSize: focused ? 36 : 15,
-        itemStyle: { color: trade.r_mult > 0.2 ? '#be841e' : trade.r_mult < -0.2 ? '#64748b' : palette.brand },
+        value: `${trade.r_mult > 0 ? '+' : ''}${Number(trade.r_mult.toFixed(2))}R`, symbolSize: focused ? 36 : 15,
+        itemStyle: { color: trade.r_mult > 0 ? '#be841e' : trade.r_mult < 0 ? '#64748b' : palette.brand },
         label: { show: focused, fontSize: 10, color: '#fff' },
       },
     ].filter(({ coord: [time, price] }) => visible.has(time) && Number.isFinite(price));

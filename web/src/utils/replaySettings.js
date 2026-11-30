@@ -9,3 +9,14 @@ export function replayRequestSelection(values) {
     return {symbol:month ? `${values.symbol.slice(0,-1)}${month}` : values.symbol,
         data_source:mode==='weighted' ? 'weighted' : 'main'};
 }
+export const replayCheckpointKey = 'pycollar.replay.saved';
+
+export function restoreReplayCheckpoint(market, saved) {
+    const cursor = market.dates.indexOf(saved.current_time, market.start_index);
+    if ((market.data_info?.period ?? '60') !== (saved.period ?? '60') ||
+        cursor < 0 || market.dates[market.start_index] !== saved.start_date ||
+        market.multiplier !== saved.multiplier || market.ohlc[cursor][1] !== saved.current_price) {
+        throw new Error('当前行情与保存时的 K 线或乘数不一致，无法安全继续这条模拟记录。');
+    }
+    return {cursor, account: {balance: saved.balance, position: saved.position, orders: saved.orders}};
+}

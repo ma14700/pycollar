@@ -7,6 +7,7 @@ import {getChartPalette} from '../../utils/chartTheme';
 import {buildKlineIndicatorPanels} from '../../utils/klineIndicators';
 import {candleRange} from '../../utils/replayDaily';
 import {legacyMainNoteChart, noteChartKeys, recoverNoteCharts} from '../../utils/replayNoteCharts';
+import {randomId} from '../../utils/randomId.js';
 import './BacktestNotes.css';
 
 const decimal=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:8});
@@ -114,7 +115,7 @@ export function ReplayNoteSnapshot({snapshot,showChart=false}) {
 }
 
 export function ReplayNoteDrawer({snapshot,onClose,open=true}) {
-    const [noteId]=useState(()=>crypto.randomUUID());
+    const [noteId]=useState(randomId);
     const [content,setContent]=useState('');
     const [saving,setSaving]=useState(false);
     const [error,setError]=useState('');

@@ -41,15 +41,15 @@
 .ag-config-card .ant-form-item { margin-bottom: 0; min-width: 0; }
 .ag-config-card .ant-form-item-label { padding-bottom: 5px; }
 .ag-config-card .ant-form-item-label label { font-size: 12px; color: var(--text-secondary); }
-.ag-config-grid, .ag-strategy-grid, .ag-advanced-grid {
+.ag-config-grid {
   display: grid;
   gap: 14px 16px;
-}
-.ag-config-grid {
-  grid-template-columns: minmax(145px, 1.2fr) minmax(95px, .72fr) minmax(122px, .82fr) minmax(260px, 1.5fr);
+  grid-template-columns: minmax(145px, 1.2fr) minmax(122px, .82fr) minmax(260px, 1.5fr) minmax(64px, .35fr);
   margin-top: 12px;
 }
-.ag-config-grid .ant-picker, .ag-advanced-grid .ant-input-number { width: 100%; }
+.ag-config-grid .ant-picker { width: 100%; }
+.ag-native-switch { accent-color: var(--brand); margin: 0; cursor: pointer; }
+.ag-native-switch:focus-visible { outline: 3px solid var(--brand); outline-offset: 4px; }
 .ag-preset-row {
   display: flex;
   align-items: center;
@@ -59,11 +59,7 @@
 }
 .ag-preset-row > span { padding-right: 5px; color: var(--text-muted); font-size: 12px; }
 .ag-preset-row .ant-btn { background: var(--bg-surface-2); border-radius: 6px; }
-.ag-strategy-grid { grid-template-columns: repeat(2, minmax(0, max-content)); gap: 10px 22px; margin: 12px 0; }
-.ag-strategy-grid .ant-segmented { background: var(--bg-surface-2); border: 1px solid var(--border-subtle); }
-.ag-strategy-grid .ant-segmented-item-label { padding-inline: 7px; font-size: 12px; }
-.ag-advanced { border-top: 1px solid var(--border-subtle); padding-top: 9px; }
-.ag-advanced summary, .ag-trade-checks summary {
+.ag-trade-checks summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -74,10 +70,8 @@
   font-weight: 600;
   color: var(--text-secondary);
 }
-.ag-advanced summary { justify-content: flex-start; width: fit-content; min-height: 22px; }
 .ag-backtest summary::-webkit-details-marker { display: none; }
 .ag-backtest details[open] > summary .anticon-down { transform: rotate(180deg); }
-.ag-advanced-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 10px; padding-bottom: 6px; }
 .ag-run-alert { margin-top: 12px; }
 
 .ag-results { display: grid; min-width: 0; gap: 12px; }
@@ -110,10 +104,9 @@
 .ag-backtest :is(.ag-metric,.ag-trade-inspector,.ag-row-return) { font-variant-numeric: tabular-nums; }
 .ag-positive { color: var(--up); }
 .ag-negative { color: var(--down); }
-.ag-full-score { color: var(--warn); }
 
 .ag-workspace {
-  overflow: hidden;
+  overflow: clip;
   scroll-margin-top: 12px;
   min-width: 0;
   padding: 0 15px 15px;
@@ -183,6 +176,14 @@
 .ag-check-fail { color: var(--up); }
 .ag-result-pane { padding-top: 2px; }
 .ag-result-pane p { margin-bottom: 10px; color: var(--text-secondary); font-size: 12px; }
+.ag-open-valuation { margin-block: 12px; padding: 12px 14px; border: 1px solid var(--border-subtle); border-radius: 10px; }
+.ag-open-valuation h3 { margin: 0 0 8px; font-size: 14px; }
+.ag-open-valuation dl { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0; }
+.ag-open-valuation dt, .ag-open-valuation p, .ag-returns-figure figcaption { color: var(--text-secondary); font-size: 12px; }
+.ag-open-valuation dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; font-weight: 600; }
+.ag-open-valuation p { margin: 8px 0 0; }
+.ag-returns-figure { margin: 0; }
+.ag-returns-figure figcaption { margin-bottom: 8px; }
 .ag-trade-table tbody > tr { cursor: pointer; }
 .ag-row-link { padding-inline: 0; font-weight: 700; }
 .ag-row-return { display: grid; }
@@ -195,13 +196,12 @@
   .ag-backtest .ag-trade-levels { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @container ag (max-width: 700px) {
-  .ag-config-grid, .ag-advanced-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ag-config-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ag-date-field { grid-column: 1 / -1; }
   .ag-backtest .ag-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @container ag (max-width: 485px) {
   .ag-config-card .ant-card-body { padding-inline: 12px; }
-  .ag-strategy-grid { grid-template-columns: minmax(0, 1fr); }
   .ag-backtest .ag-metrics, .ag-backtest .ag-trade-levels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ag-workspace { padding-inline: 8px; }
   .ag-workspace .ant-tabs-nav-list { gap: 12px; }

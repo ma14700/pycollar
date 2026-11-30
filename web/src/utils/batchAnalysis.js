@@ -26,16 +26,20 @@ export function buildBatchAnalysis(items = []) {
             continue;
         }
         const info = data.data_info || {};
+        const period = info.period || request.period || '未知周期';
         // Only compare identical instruments and compatible account/data windows.
         const conditions = {
-            symbol, period: info.period || request.period || '未知周期',
+            symbol, period,
             start: info.start || data.kline_data?.dates?.[0] || null,
             end: info.end || data.kline_data?.dates?.at(-1) || null,
             requestedStart: request.start_date || null, requestedEnd: request.end_date || null,
             provider: info.provider || request.data_provider || null,
             source: info.data_source || request.data_source || null,
+            snapshot: info.batch_snapshot || null,
+            hourlyMode: period === '60' ? info.hourly_mode || (request.synthesize_60 ? 'trading_time' : null) : null,
             cash: finiteNumber(metrics.initial_cash), margin: finiteNumber(metrics.one_hand_margin_rate ?? request.strategy_params?.margin_rate),
-            commission: finiteNumber(metrics.commission_rate), version: metrics.calculation_version ?? null,
+            commission: finiteNumber(metrics.commission_rate), commissionPerLot: finiteNumber(metrics.commission_per_lot),
+            slippage: finiteNumber(metrics.slippage_rate), multiplier: finiteNumber(metrics.contract_multiplier), version: metrics.calculation_version ?? null,
             basis: metrics.one_hand_return_basis || 'legacy',
         };
         const key = JSON.stringify(conditions);

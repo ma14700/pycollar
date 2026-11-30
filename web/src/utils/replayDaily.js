@@ -16,6 +16,15 @@ function lowerBound(dates, value) {
     while(lo<hi){const mid=(lo+hi)>>1;if(dates[mid]<value)lo=mid+1;else hi=mid;}
     return lo;
 }
+function lastCompletedIndex(ends, availableAt) {
+    let lo=0, hi=ends.length;
+    while (lo<hi) {
+        const mid=(lo+hi)>>1;
+        if (ends[mid]<=availableAt) lo=mid+1;
+        else hi=mid;
+    }
+    return lo-1;
+}
 function tradingDayInfo(timestamp, dailyDates) {
     const day=timestamp.slice(0,10), hour=Number(timestamp.slice(11,13));
     if(hour>=4 && hour<21) return {day, estimated:false};
@@ -129,8 +138,12 @@ function replayWeekEnd(day) {
     return shiftDay(day,4-daysSinceMonday);
 }
 
-export function buildWeightedReplayWeekly(daily,market,timestamp,clockAtBarEnd=false,periodMinutes=60) {
+export function buildWeightedReplayWeekly(daily,market,timestamp,clockAtBarEnd=false,availableAt,periodMinutes=60) {
     if (!daily || !timestamp) return null;
+    if (Number.isFinite(availableAt) && market?.bar_end_ms?.length && market.bar_end_ms.length===market.dates.length) {
+        const last=lastCompletedIndex(market.bar_end_ms,availableAt);
+        return buildReplayWeekly(visibleDailyCandles(market,daily,timestamp,last));
+    }
     let limit=timestamp;
     if (clockAtBarEnd) {
         // A Sina bar is stamped at the end. Its TqSdk reference uses bar starts.

@@ -118,6 +118,42 @@ class MACDStrategyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'历史起点'):
             align_daily_macd(hourly,frame().iloc[10:],'60',history_start='2023-01-01')
 
+    def test_daily_macd_agrees_on_available_time_across_provider_labels(self):
+        from core.bar_clock import BAR_END
+        from core.daily_macd import align_daily_macd
+        daily = frame().astype({'Close': int})
+        start_labels = pd.DataFrame(index=pd.to_datetime(['2024-01-02 13:30', '2024-01-02 14:15']).as_unit('s'))
+        end_labels = pd.DataFrame(index=pd.to_datetime(['2024-01-02 14:30', '2024-01-02 15:15']).as_unit('s'))
+        gm = start_labels.copy()
+        gm[BAR_END] = end_labels.index
+        for bars, provider in ((start_labels, 'tqsdk'), (end_labels, 'akshare'), (gm, 'gm')):
+            with self.subTest(provider=provider):
+                aligned = align_daily_macd(bars, daily, '60', data_provider=provider)
+                self.assertEqual(aligned.daily_macd_date.tolist(), ['2024-01-01','2024-01-02'])
+                self.assertTrue(np.isfinite(aligned.daily_dea).all())
+
+    def test_old_gm_cache_without_exact_end_cannot_use_same_day_macd_at_nominal_close(self):
+        from core.daily_macd import align_daily_macd
+        bars = pd.DataFrame({'bar_end': pd.to_datetime([None, '2024-01-02 15:15']).as_unit('s')},
+                            index=pd.to_datetime(['2024-01-02 14:15', '2024-01-02 14:30']).as_unit('s'))
+        bars.attrs['data_info'] = {'cache_status': 'hit', 'provider': 'gm'}
+        aligned = align_daily_macd(bars, frame(), '60')
+        self.assertEqual(aligned.daily_macd_date.tolist(), ['2024-01-01', '2024-01-02'])
+
+    def test_start_only_after_latest_bar_is_rejected(self):
+        with patch.object(engine, 'fetch_data', return_value=frame()), contextlib.redirect_stdout(io.StringIO()):
+            result = engine.BacktestEngine().run('JM0', 'daily', {}, strategy_name=NAME, start_date='2026-01-01')
+        self.assertIn('尚无可用行情', result['error'])
+
+    def test_synthetic_short_bar_cannot_use_later_daily_macd(self):
+        from core.bar_clock import BAR_END
+        from core.daily_macd import align_daily_macd
+        bars = pd.DataFrame({BAR_END:pd.to_datetime(['2024-01-02 15:00'])},
+                            index=pd.to_datetime(['2024-01-02 14:15']))
+        bars.attrs['data_info'] = {'hourly_mode':'trading_time'}
+        aligned = align_daily_macd(bars, frame(), '60', data_provider='akshare')
+        self.assertEqual(aligned.daily_macd_date.tolist(), ['2024-01-01'])
+
     def test_short_history_returns_clear_requirement(self):
         with patch.object(engine,'fetch_data',return_value=frame().iloc[:60]),contextlib.redirect_stdout(io.StringIO()):
             result=engine.BacktestEngine().run('JM0','daily',{},strategy_name=NAME)

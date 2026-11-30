@@ -1,6 +1,7 @@
 """Provide completed historical candles for a manually controlled replay."""
 import numpy as np
 import pandas as pd
+from .bar_clock import BEIJING, bar_ends, beijing_index, daily_available_at, labels_bar_end
 from .data_loader import fetch_data, fetch_futures_data
 from .market_cache import is_contract
 from .constants import get_multiplier
@@ -75,12 +76,10 @@ def load_replay_market(symbol, start_date=None, synthesize_60=False, data_provid
     if df is None or df.empty:
         raise ValueError(f'未获取到已完成的{period}分钟行情')
     df = df.copy()
-    df.index = pd.DatetimeIndex(pd.to_datetime(df.index))
-    if df.index.tz is not None:
-        df.index = df.index.tz_convert('Asia/Shanghai').tz_localize(None)
+    df.index = beijing_index(df.index)
     df = df.sort_index()
     # Sina's raw minute timestamps denote bar ends. Exclude an unfinished bar.
-    if data_provider == 'akshare' and not synthesize_60:
+    if labels_bar_end(period, data_provider, 'trading_time' if synthesize_60 else None):
         now = pd.Timestamp.now(tz='Asia/Shanghai').tz_localize(None)
         df = df.loc[df.index <= now].copy()
     if window:
@@ -115,6 +114,7 @@ def load_replay_market(symbol, start_date=None, synthesize_60=False, data_provid
     return {'symbol':symbol, 'start_index':first, 'multiplier':get_multiplier(symbol),
             'analysis_window': {'start': start.strftime('%Y-%m-%d'), 'end': window['end_date'], 'default_start': window['start_date']} if window else None,
             'dates':df.index.strftime('%Y-%m-%d %H:%M:%S').tolist(),
+            'bar_end_ms':bar_ends(df, period, data_provider).tz_localize(BEIJING).as_unit('ms').asi8.tolist(),
             'ohlc':prices[['Open','Close','Low','High']].to_numpy(dtype=float).tolist(),
             **({'hour_slots': _replay_hour_slots(df.index, symbol, data_provider)} if period == '5' else {}),
             'ma20':numbers(ma20), 'ma55':numbers(ma55), 'ma144':numbers(ma144),
@@ -143,15 +143,13 @@ def load_replay_daily(symbol, start_date=None, data_provider='tqsdk', data_sourc
     if df is None or df.empty:
         raise ValueError('未获取到日线行情')
     df = df.copy()
-    df.index = pd.DatetimeIndex(pd.to_datetime(df.index))
-    if df.index.tz is not None:
-        df.index = df.index.tz_convert('Asia/Shanghai').tz_localize(None)
+    df.index = beijing_index(df.index)
     df = df.sort_index()
     if df.index.hasnans or df.index.has_duplicates or any(col not in df for col in ('Open','High','Low','Close')):
         raise ValueError('日线时间或价格不完整')
     # Do not use an unfinished daily bar as historical reference.
     now = pd.Timestamp.now(tz='Asia/Shanghai').tz_localize(None)
-    df = df.loc[df.index.normalize() + pd.Timedelta(hours=15, minutes=15) <= now].copy()
+    df = df.loc[daily_available_at(df.index) <= now].copy()
     if window:
         df = df.loc[df.index < pd.Timestamp(window['end_date']) + pd.Timedelta(days=1)].copy()
     if df.empty:

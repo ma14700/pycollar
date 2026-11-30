@@ -21,7 +21,7 @@ def frame(count=14):
                         index=pd.bdate_range('2025-01-02', periods=count))
 
 
-def simulate(signals, entry=1, exit=1, data=None, auto_close=False, legacy=False):
+def simulate(signals, entry=1, exit=1, data=None, auto_close=False, legacy=False, end_date=None):
     class SignalStrategy(strategy.BaseStrategy):
         def __init__(self):
             super().__init__()
@@ -38,6 +38,12 @@ def simulate(signals, entry=1, exit=1, data=None, auto_close=False, legacy=False
             elif signal == 'close': self.order = self.close()
             elif signal == 'limit': self.order = self.buy(size=2, price=103, exectype=bt.Order.Limit)
             elif signal == 'stop': self.order = self.buy(size=2, price=105, exectype=bt.Order.Stop)
+            elif signal == 'protect-long':
+                stop = self.sell(size=2, price=90, exectype=bt.Order.Stop)
+                self.sell(size=2, price=120, exectype=bt.Order.Limit, oco=stop)
+            elif signal == 'protect-short':
+                stop = self.buy(size=2, price=120, exectype=bt.Order.Stop)
+                self.buy(size=2, price=90, exectype=bt.Order.Limit, oco=stop)
 
         def notify_order(self, order):
             if order.status == order.Completed:
@@ -50,11 +56,20 @@ def simulate(signals, entry=1, exit=1, data=None, auto_close=False, legacy=False
     if not legacy: cerebro.setbroker(SignalDelayBroker(**execution_delay_params({'entry_delay_bars': entry, 'exit_delay_bars': exit})))
     cerebro.adddata(bt.feeds.PandasData(dataname=frame() if data is None else data))
     cerebro.broker.setcash(100000)
-    cerebro.addstrategy(SignalStrategy, print_log=False, disable_auto_close=not auto_close)
+    cerebro.addstrategy(SignalStrategy, print_log=False, disable_auto_close=not auto_close, end_date=end_date)
     return cerebro.run()[0]
 
 
 class ExecutionDelayTests(unittest.TestCase):
+    def test_signals_and_forced_exit_use_the_full_intraday_end_date(self):
+        data = frame(8)
+        data.index = pd.to_datetime(['2025-01-02 13:00', '2025-01-02 14:00', '2025-01-03 09:00',
+                                     '2025-01-03 10:00', '2025-01-03 11:00', '2025-01-03 13:00',
+                                     '2025-01-03 14:00', '2025-01-03 15:00'])
+        result = simulate({3: 'buy'}, auto_close=True, end_date='2025-01-03', data=data)
+        self.assertEqual([fill[:3] for fill in result.fills], [(4, 2, 104.), (7, -2, 107.)])
+        self.assertEqual(result.fills[-1][3]['execution_kind'], 'forced_exit')
+
     def test_zero_is_default_and_preserves_next_open_execution_in_both_directions(self):
         self.assertEqual(execution_delay_params({}), {'entry_delay_bars': 0, 'exit_delay_bars': 0})
         for signals in ({1: 'buy', 6: 'close'}, {1: 'sell', 6: 'close'}, {1: 'buy', 6: 'reverse'}):
@@ -114,6 +129,18 @@ class ExecutionDelayTests(unittest.TestCase):
         self.assertEqual([fill[:2] for fill in result.fills], [(3, 2), (11, -2)])
         self.assertEqual(result.fills[-1][3]['execution_kind'], 'forced_exit')
         self.assertEqual(result.position.size, 0)
+
+    def test_forced_exit_cancels_protection_before_final_bar_touches_both_orders(self):
+        data = frame(12)
+        data.loc[data.index[-1], ['Low', 'High']] = [85, 125]
+        for side, protection in [('buy', 'protect-long'), ('sell', 'protect-short')]:
+            with self.subTest(side=side):
+                result = simulate({1: side, 3: protection}, auto_close=True, data=data)
+                self.assertEqual(len(result.fills), 2)
+                self.assertEqual(len(result.canceled), 2)
+                self.assertEqual(result.fills[-1][2], data.Open.iloc[-1])
+                self.assertEqual(result.fills[-1][3]['execution_kind'], 'forced_exit')
+                self.assertEqual(result.position.size, 0)
 
     def test_orders_past_end_do_not_get_a_synthetic_fill(self):
         result = simulate({8: 'buy'}, entry=20, data=frame(12))

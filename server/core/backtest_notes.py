@@ -65,6 +65,7 @@ class NoteSnapshot(BaseModel):
     data_provider: Literal['akshare', 'tqsdk', 'gm']
     data_source: Literal['main', 'weighted']
     synthesize_60: bool = False
+    candle_end_ms: int | None = Field(default=None, ge=0)
     candles: list[NoteCandle] = Field(min_length=1, max_length=50)
     indicators: NoteIndicators
     position: NotePosition | None = None

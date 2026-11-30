@@ -43,7 +43,9 @@ class SimulationHistoryTests(unittest.TestCase):
             {'date':'2026-08-03 10:00:00','action':'平多','price':110,'size':2,'fee':10,'pnl':180},*self.data['orders']]}
         self.assertEqual(main.put_simulation_record(self.id,main.SimulationSnapshot(**closed),self.db)['status'],'saved')
         # Delayed network requests must not revert a newer snapshot.
-        main.put_simulation_record(self.id,main.SimulationSnapshot(**self.data),self.db)
+        with self.assertRaises(HTTPException) as conflict:
+            main.put_simulation_record(self.id,main.SimulationSnapshot(**self.data),self.db)
+        self.assertEqual(conflict.exception.status_code,409)
         self.db.expire_all()
         detail=main.get_simulation_record(self.id.upper(),self.db)
         self.assertEqual((detail['closed_trades'],detail['wins'],detail['win_rate'],detail['net_profit']),(1,1,100,180))
@@ -111,3 +113,27 @@ class SimulationHistoryTests(unittest.TestCase):
         self.assertEqual(error.exception.status_code,400)
         with self.assertRaises(ValidationError): main.SimulationSnapshot(**{**self.data,'orders':self.data['orders']*10001})
         with self.assertRaises(ValidationError): main.SimulationSnapshot(**{**self.data,'initial_cash':0})
+
+    def test_equal_revision_conflict_distinguishes_idempotent_retry(self):
+        first = main.SimulationSnapshot(**self.data)
+        main.put_simulation_record(self.id,first,self.db)
+        saved = main.SimulationSnapshot(**{**self.data,'revision':2,'balance':10800})
+        main.put_simulation_record(self.id,saved,self.db)
+        self.assertEqual(main.put_simulation_record(self.id,saved,self.db)['status'],'saved')
+        with self.assertRaises(HTTPException) as conflict:
+            main.put_simulation_record(self.id,main.SimulationSnapshot(**{**self.data,'revision':2,'balance':9800}),self.db)
+        self.assertEqual(conflict.exception.status_code,409)
+        self.assertEqual(main.get_simulation_record(self.id,self.db)['snapshot']['balance'],10800)
+
+    def test_simulation_pages_use_matching_global_stats_and_do_not_return_orders(self):
+        for symbol, balance, provider in [('JM2701',9900,'gm'),('JM2705',10200,'gm'),('RB2701',11000,'tqsdk')]:
+            payload=main.SimulationSnapshot(**{**self.data,'symbol':symbol,'balance':balance,
+                                              'data_provider':provider,'position':None,'orders':[]})
+            main.put_simulation_record(str(uuid4()),payload,self.db)
+        request = {'limit':1,'query':'jm','provider':'gm','position':False,'sort':'return_pct','direction':'desc'}
+        first=main.list_simulation_records(self.db,page=1,**request)
+        second=main.list_simulation_records(self.db,page=2,**request)
+        self.assertEqual([first['items'][0]['symbol'],second['items'][0]['symbol']],['JM2705','JM2701'])
+        self.assertEqual(first['total'],2)
+        self.assertEqual(first['stats']['realized'],100)
+        self.assertNotIn('snapshot',first['items'][0])
