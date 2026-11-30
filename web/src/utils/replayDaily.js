@@ -68,7 +68,7 @@ function calculateMacd(bars) {
     return {dif,dea,macd};
 }
 
-function replayIndicators(bars,ma144MinBars=144) {
+export function replayIndicators(bars,ma144MinBars=144) {
     return {ma20:movingAverage(bars,20),ma55:movingAverage(bars,55),ma144:movingAverage(bars,144,ma144MinBars),
         ...calculateMacd(bars),...calculateDkx(bars)};
 }
@@ -129,13 +129,13 @@ function replayWeekEnd(day) {
     return shiftDay(day,4-daysSinceMonday);
 }
 
-export function buildWeightedReplayWeekly(daily,market,timestamp,clockAtBarEnd=false) {
+export function buildWeightedReplayWeekly(daily,market,timestamp,clockAtBarEnd=false,periodMinutes=60) {
     if (!daily || !timestamp) return null;
     let limit=timestamp;
     if (clockAtBarEnd) {
         // A Sina bar is stamped at the end. Its TqSdk reference uses bar starts.
         const time=new Date(`${timestamp.replace(' ','T')}Z`);
-        time.setUTCHours(time.getUTCHours()-1);
+        time.setUTCMinutes(time.getUTCMinutes()-periodMinutes);
         limit=time.toISOString().slice(0,19).replace('T',' ');
     }
     const last=market ? lowerBound(market.dates,`${limit}~`)-1 : -1;

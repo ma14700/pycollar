@@ -118,8 +118,10 @@ export function applyStopLoss(account, [open,,low,high], terms) {
     const stopPrice = position?.stopPrice;
     if (stopPrice == null) return account;
     const long = position.direction === 1;
-    if (long ? low > stopPrice : high < stopPrice) return account;
-    const price = long ? Math.min(open, stopPrice) : Math.max(open, stopPrice);
+    const crossedAtOpen = long ? open < stopPrice : open > stopPrice;
+    const touchedStop = long ? low <= stopPrice : high >= stopPrice;
+    if (!crossedAtOpen && !touchedStop) return account;
+    const price = crossedAtOpen ? open : stopPrice;
     const size = Math.min(position.stopLots ?? position.size, position.size);
     const filled = closePosition(account,{...terms,price,stopPrice,size});
     return filled.position ? updatePositionStop(filled,null,price) : filled;

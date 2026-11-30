@@ -50,3 +50,14 @@ class BacktestNoteTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as error:
             main.get_backtest_note(self.note_id, self.db)
         self.assertEqual(error.exception.status_code, 404)
+
+    def test_chart_snapshots_keep_their_indicator_series(self):
+        charts = {'daily': {'dates': ['2026-11-20'], 'ohlc': [[100,104,99,108]],
+                  'ma20': [103], 'ma55': [None], 'ma144': [None], 'dif': [0.3], 'dea': [0.2], 'macd': [0.2]}}
+        snapshot = {**self.payload['snapshot'], 'charts': charts}
+        payload = main.BacktestNotePayload(**{**self.payload, 'snapshot': snapshot})
+        main.put_backtest_note(self.note_id, payload, self.db)
+        self.assertEqual(main.get_backtest_note(self.note_id,self.db)['snapshot']['charts'],charts)
+        charts['daily']['macd'] = []
+        with self.assertRaises(ValidationError):
+            main.BacktestNotePayload(**{**self.payload, 'snapshot': snapshot})

@@ -67,11 +67,11 @@ export default function BacktestNotesPage() {
                 pagination={{current:page,pageSize,total:list.total,showSizeChanger:false,hideOnSinglePage:true,onChange:setPage}}
                 locale={{emptyText:<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={error?'暂时无法加载':'在行情回放中点击「回测想法」即可记录'}/>}}/>
         </Card>
-        <Drawer title="回测心得详情" open={!!noteId} onClose={()=>setNoteId(null)} width="min(650px, 100vw)" destroyOnHidden>
+        <Drawer title="回测心得详情" open={!!noteId} onClose={()=>setNoteId(null)} width="min(780px, 100vw)" destroyOnHidden>
             {detailError ? <Alert showIcon type="error" message="心得详情加载失败" action={<Button size="small"
                 onClick={()=>setDetailReload(value=>value+1)}>重试</Button>}/> : detail ? <>
                 <p className="replay-note-content">{detail.content}</p>
-                <ReplayNoteSnapshot snapshot={detail.snapshot} showChart/>
+                <ReplayNoteSnapshot key={detail.id} snapshot={detail.snapshot} showChart/>
             </> : <Skeleton active/>}
         </Drawer>
     </div>;

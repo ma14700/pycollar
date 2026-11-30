@@ -23,6 +23,7 @@
 .replay-note-indicators p { color: var(--text-secondary); font-size: 12px; margin: 6px 0 0; }
 .replay-note-content { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 16px; }
 .replay-note-chart { margin-top: 10px; }
+.replay-note-chart-source { display: inline-block; margin: 4px 0 4px 8px; font-size: 12px; }
 .replay-note-preview {
     display: -webkit-box;
     -webkit-box-orient: vertical;

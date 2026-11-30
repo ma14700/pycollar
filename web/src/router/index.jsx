@@ -8,7 +8,6 @@ import HistoryPage from '../pages/History';
 import TomorrowStrategyPage from '../pages/TomorrowStrategy';
 import CandleComparePage from '../pages/CandleCompare';
 import CandleAssistPage from '../pages/CandleAssist';
-import SimulatedMarketPage from '../pages/SimulatedMarket';
 import SimulationHistoryPage, { SimulationHistoryDetailPage } from '../pages/SimulationHistory';
 import RecentNewsPage from '../pages/RecentNews';
 import SymbolScanPage from '../pages/SymbolScan';
@@ -64,7 +63,7 @@ const router = createBrowserRouter([
         path: 'candle-assist',
         element: <CandleAssistPage />,
       },
-      { path: 'simulated-market', element: <SimulatedMarketPage /> },
+      { path: 'simulated-market', element: null },
       {
         path: 'simulation-history',
         element: <SimulationHistoryPage />,

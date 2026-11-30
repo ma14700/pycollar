@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildReplayDaily,buildReplayHourly,buildReplayWeekly,buildWeightedReplayWeekly,candleRange,replayRangeAverage,replayTradingDay} from '../src/utils/replayDaily.js';
 import {calculateDkx} from '../src/utils/dkx.js';
+import api from '../src/utils/api.js';
+import {captureNoteChart,recoverNoteCharts} from '../src/utils/replayNoteCharts.js';
 
 test('QK uses up to 50 candle ranges through the current replay bar',()=>{
     const bars=Array.from({length:60},(_,index)=>[100,100,100,101+index]);
@@ -10,6 +12,35 @@ test('QK uses up to 50 candle ranges through the current replay bar',()=>{
     assert.deepEqual(replayRangeAverage(bars,2),{points:2,count:3});
     assert.deepEqual(replayRangeAverage(undefined,0),{points:null,count:0});
     assert.equal(candleRange([100,101,95,105.5]),10.5);
+});
+
+test('saved note chart keeps warmed indicators and ends at the replay cursor',()=>{
+    const dates=Array.from({length:180},(_,i)=>new Date(Date.UTC(2026,0,i+1)).toISOString().slice(0,10));
+    const view={dates,ohlc:dates.map((_,i)=>[i+1,i+1,i+1,i+1])};
+    for (const key of ['ma20','ma55','ma144','dif','dea','macd']) view[key]=dates.map((_,i)=>i);
+    const chart=captureNoteChart(view,160);
+    assert.equal(chart.dates.length,120);
+    assert.equal(chart.dates.at(-1),dates[159]);
+    assert.equal(chart.ma144.at(-1),159);
+});
+
+test('old notes recover daily and weekly prices only through the recorded replay candle',async()=>{
+    const adapter=api.defaults.adapter;
+    const day='2026-11-20';
+    const dates=[day+' 09:00:00',day+' 10:00:00',day+' 11:00:00'];
+    const ohlc=[[100,102,99,103],[102,104,98,105],[104,999,90,999]];
+    const daily={dates:['2026-11-19',day,'2026-11-23'],ohlc:[[90,100,89,103],[100,999,80,1000],[999,1000,70,1001]]};
+    api.defaults.adapter=async config=>({data:config.url.endsWith('/daily')?daily:{dates,ohlc}});
+    try {
+        const snapshot={symbol:'JM2701',period:'60',data_provider:'gm',data_source:'main',indicators:{ma55:101},
+            candles:[{date:dates[1],ohlc:[102,104,98,106]}]};
+        const charts=await recoverNoteCharts(snapshot,new AbortController().signal);
+        assert.equal(charts.main.dates.at(-1),dates[1]);
+        assert.deepEqual(charts.main.ohlc.at(-1),[102,104,98,106]);
+        assert.equal(charts.main.ma55.at(-1),101);
+        assert.deepEqual(charts.daily.ohlc.at(-1),[100,104,98,106]);
+        assert.deepEqual(charts.weekly.ohlc.at(-1),[90,104,89,105]);
+    } finally { api.defaults.adapter=adapter; }
 });
 
 test('hourly replay aggregates only revealed five-minute bars, including both sides of a break',()=>{
@@ -201,4 +232,8 @@ test('Sina bar-end replay does not include a weighted bar starting at the same t
     const next=buildWeightedReplayWeekly(daily,weighted,'2026-11-23 11:00:00',true);
     assert.deepEqual(next.ohlc.at(-1),[200,213,198,218]);
     assert.equal(next.currentBars,2);
+    const fiveMinute={...weighted,dates:['2026-11-23 09:00:00','2026-11-23 09:05:00']};
+    const partial=buildWeightedReplayWeekly(daily,fiveMinute,'2026-11-23 09:05:00',true,5);
+    assert.deepEqual(partial.ohlc.at(-1),[200,206,198,208]);
+    assert.equal(partial.currentBars,1);
 });

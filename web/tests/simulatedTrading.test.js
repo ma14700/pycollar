@@ -77,10 +77,12 @@ test('long and short stops fill at the opening price across a gap and can be rep
     assert.throws(()=>updatePositionStop(short,99,100),/高于/);
     const longStop=updatePositionStop(long,95,100);
     assert.equal(applyStopLoss(longStop,[92,105,90,109],terms).orders[0].price,92);
+    assert.equal(applyStopLoss(longStop,[95,101,95,104],terms).orders[0].price,95);
     const shortStop=updatePositionStop(updatePositionStop(short,108,100),105,100);
     assert.equal(applyStopLoss(shortStop,[98,96,94,104],terms),shortStop);
     assert.equal(applyStopLoss(shortStop,[100,96,94,105],terms).orders[0].price,105);
     assert.equal(applyStopLoss(shortStop,[108,96,94,110],terms).orders[0].price,108);
+    assert.equal(applyStopLoss(shortStop,[105,101,99,105],terms).orders[0].price,105);
     const cancelled=updatePositionStop(shortStop,null,100);
     assert.equal(applyStopLoss(cancelled,[108,110,100,111],terms),cancelled);
 });

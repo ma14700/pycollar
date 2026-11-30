@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Button, Layout, Menu, Tooltip } from 'antd';
 import {
   BulbOutlined,
@@ -24,6 +24,7 @@ import {
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useBacktest } from '../context/BacktestContext';
 import { useTheme } from '../context/ThemeContext';
+import SimulatedMarketPage from '../pages/SimulatedMarket';
 import './MainLayout.css';
 
 const { Header, Content, Sider } = Layout;
@@ -50,12 +51,17 @@ const MainLayout = () => {
   const { loading, activeRun } = useBacktest();
   const { isDark, toggleTheme } = useTheme();
   const [collapsed, setCollapsed] = useState(false);
+  const [simulationVisited, setSimulationVisited] = useState(false);
 
-  const currentPath = location.pathname === '/' ? '/backtest' : location.pathname;
+  const currentPath = location.pathname.replace(/\/$/, '') || '/backtest';
   const normalizedPath = currentPath.startsWith('/simulation-history')
     ? '/simulation-history'
     : currentPath;
   const activeRoute = ROUTE_META[normalizedPath] || ROUTE_META['/backtest'];
+  const simulationActive = currentPath === '/simulated-market';
+  useEffect(() => {
+    if (simulationActive) setSimulationVisited(true);
+  }, [simulationActive]);
 
   const menuItems = [
     {
@@ -181,7 +187,10 @@ const MainLayout = () => {
           />
         </Sider>
         <Content className="app-content">
-          <Outlet />
+          {(simulationVisited || simulationActive) && <div hidden={!simulationActive}>
+            <SimulatedMarketPage active={simulationActive} />
+          </div>}
+          {!simulationActive && <Outlet />}
         </Content>
       </Layout>
     </Layout>

@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy.dialects.sqlite import insert
 
 from .database import BacktestNote
@@ -10,11 +10,13 @@ from .database import BacktestNote
 
 Price = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 Number = Annotated[float, Field(allow_inf_nan=False)]
+BarPrices = tuple[Price, Price, Price, Price]
+ChartDate = Annotated[str, Field(pattern=r'^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?$')]
 
 
 class NoteCandle(BaseModel):
     date: str = Field(pattern=r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$')
-    ohlc: tuple[Price, Price, Price, Price]
+    ohlc: BarPrices
 
 
 class NoteIndicators(BaseModel):
@@ -38,6 +40,25 @@ class NotePosition(BaseModel):
     unrealized: Number
 
 
+class NoteChart(BaseModel):
+    dates: list[ChartDate] = Field(min_length=1, max_length=120)
+    ohlc: list[BarPrices] = Field(min_length=1, max_length=120)
+    ma20: list[Number | None] = Field(max_length=120)
+    ma55: list[Number | None] = Field(max_length=120)
+    ma144: list[Number | None] = Field(max_length=120)
+    dif: list[Number | None] = Field(max_length=120)
+    dea: list[Number | None] = Field(max_length=120)
+    macd: list[Number | None] = Field(max_length=120)
+
+    @model_validator(mode='after')
+    def aligned_series(self):
+        if any(len(getattr(self, field)) != len(self.dates) for field in ('ohlc', 'ma20', 'ma55', 'ma144', 'dif', 'dea', 'macd')):
+            raise ValueError('心得图表的时间和指标长度不一致')
+        if any(a >= b for a, b in zip(self.dates, self.dates[1:])):
+            raise ValueError('心得图表的时间需按顺序排列')
+        return self
+
+
 class NoteSnapshot(BaseModel):
     symbol: str = Field(pattern=r'^[A-Za-z]+(?:0|\d{3,4})$', max_length=24)
     period: Literal['5', '60']
@@ -47,6 +68,7 @@ class NoteSnapshot(BaseModel):
     candles: list[NoteCandle] = Field(min_length=1, max_length=50)
     indicators: NoteIndicators
     position: NotePosition | None = None
+    charts: dict[Literal['main', 'daily', 'weekly'], NoteChart] = Field(default_factory=dict)
 
 
 class BacktestNotePayload(BaseModel):

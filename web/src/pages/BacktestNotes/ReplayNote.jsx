@@ -1,10 +1,12 @@
-import React, {useMemo, useRef, useState} from 'react';
-import {Alert, Button, Drawer, Form, Input, Tag, message} from 'antd';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {Alert, Button, Drawer, Empty, Form, Input, Segmented, Skeleton, Tag, Typography, message} from 'antd';
 import api from '../../utils/api';
 import ThemedChart from '../../components/ThemedChart';
 import {useTheme} from '../../context/ThemeContext';
 import {getChartPalette} from '../../utils/chartTheme';
+import {buildKlineIndicatorPanels} from '../../utils/klineIndicators';
 import {candleRange} from '../../utils/replayDaily';
+import {legacyMainNoteChart, noteChartKeys, recoverNoteCharts} from '../../utils/replayNoteCharts';
 import './BacktestNotes.css';
 
 const decimal=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:8});
@@ -13,26 +15,71 @@ const metrics=[['MA20','ma20'],['MA55','ma55'],['MA144','ma144'],['DIF','dif'],[
 
 export const noteNumber=value=>Number.isFinite(value) ? decimal.format(value) : '—';
 
-function SnapshotChart({candles}) {
+const averages=[['MA20','ma20','#e5a637'],['MA55','ma55','#6c86df'],['MA144','ma144','#bf5f9c']];
+
+function SnapshotChart({data,period}) {
     const {isDark}=useTheme();
     const option=useMemo(()=>{
         const palette=getChartPalette(isDark);
+        const {dates,ohlc,dif,dea,macd}=data;
+        const panels=buildKlineIndicatorPanels({dates,values:ohlc,macd:{dif,dea,hist:macd}});
+        const startValue=Math.max(0,dates.length-70);
+        const endValue=dates.length-1;
         return {
             animation:false,
-            grid:{left:54,right:16,top:16,bottom:36},
+            legend:{type:'scroll',top:3},
+            grid:[{left:56,right:18,top:44,height:'49%'},{left:56,right:18,top:'69%',bottom:52}],
+            axisPointer:{link:[{xAxisIndex:'all'}]},
             tooltip:{trigger:'axis',axisPointer:{type:'cross'},confine:true,formatter:items=>{
-                const candle=candles[items[0]?.dataIndex];
+                const index=items[0]?.dataIndex, candle=ohlc[index];
                 if (!candle) return '';
-                const [open,close,low,high]=candle.ohlc.map(noteNumber);
-                return `${candle.date}<br/>开盘 ${open}　收盘 ${close}<br/>最高 ${high}　最低 ${low}`;
+                const [open,close,low,high]=candle.map(noteNumber);
+                const values=items.filter(item=>item.seriesType!=='candlestick' && Number.isFinite(item.value))
+                    .map(item=>`${item.marker} ${item.seriesName} ${noteNumber(item.value)}`);
+                return [dates[index],`开盘 ${open}　收盘 ${close}`,`最高 ${high}　最低 ${low}`,
+                    `振幅 ${noteNumber(candleRange(candle))} 点`,...values].join('<br/>');
             }},
-            xAxis:{type:'category',data:candles.map(candle=>candle.date),axisLabel:{hideOverlap:true,formatter:date=>date.slice(5,16)}},
-            yAxis:{type:'value',scale:true,splitNumber:4},
-            series:[{type:'candlestick',data:candles.map(candle=>candle.ohlc),
-                itemStyle:{color:palette.up,color0:palette.down,borderColor:palette.up,borderColor0:palette.down}}],
+            xAxis:panels.xAxis.map((axis,index)=>({...axis,boundaryGap:true,
+                axisLabel:{show:index===1,hideOverlap:true,formatter:date=>period==='weekly'?date:date.slice(5,16)}})),
+            yAxis:panels.yAxis.map((axis,index)=>({...axis,name:index===1?'MACD':'',splitArea:{show:false}})),
+            dataZoom:[{type:'inside',xAxisIndex:[0,1],startValue,endValue},
+                {type:'slider',xAxisIndex:[0,1],startValue,endValue,height:15,bottom:5}],
+            series:[{name:'K 线',type:'candlestick',data:ohlc,
+                itemStyle:{color:palette.up,color0:palette.down,borderColor:palette.up,borderColor0:palette.down}},
+                ...averages.map(([name,key,color])=>({name,type:'line',data:data[key],
+                    showSymbol:data[key].filter(Number.isFinite).length===1,symbolSize:5,itemStyle:{color},lineStyle:{color,width:1.35}})),
+                ...panels.series],
         };
-    },[candles,isDark]);
-    return <ThemedChart option={option} height={245}/>;
+    },[data,isDark,period]);
+    return <ThemedChart option={option} height={400} chartKey={period}/>;
+}
+
+function SnapshotCharts({snapshot}) {
+    const [period,setPeriod]=useState('main');
+    const [recovery,setRecovery]=useState(null);
+    const saved=snapshot.charts;
+    const missing=noteChartKeys.some(key=>!saved?.[key]);
+    const legacyMain=useMemo(()=>saved?.main ? null : legacyMainNoteChart(snapshot),[saved?.main,snapshot]);
+    useEffect(()=>{
+        if (!missing) return;
+        const controller=new AbortController();
+        recoverNoteCharts(snapshot,controller.signal).then(charts=>{
+            if (!controller.signal.aborted) setRecovery({charts});
+        }).catch(()=>{if (!controller.signal.aborted) setRecovery({charts:{}});});
+        return ()=>controller.abort();
+    },[missing,snapshot]);
+
+    const options=[{label:`${snapshot.period} 分钟`,value:'main'},{label:'日线',value:'daily'},{label:'加权周线',value:'weekly'}];
+    const label=options.find(option=>option.value===period).label;
+    const data=saved?.[period] || recovery?.charts[period] || (period==='main' ? legacyMain : null);
+    return <div className="replay-note-chart">
+        <Segmented aria-label="快照 K 线周期" value={period} onChange={setPeriod} options={options}/>
+        {!saved?.[period] && <Typography.Text type="secondary" className="replay-note-chart-source">
+            {recovery ? '按记录时点补绘' : '正在读取可用于补绘的历史行情'}
+        </Typography.Text>}
+        {data ? <div role="img" aria-label={`${label}行情快照`}><SnapshotChart data={data} period={period}/></div>
+            : !recovery ? <Skeleton active/> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={`该时点的${label}数据暂不可用`}/>}
+    </div>;
 }
 
 export function ReplayNoteSnapshot({snapshot,showChart=false}) {
@@ -50,9 +97,7 @@ export function ReplayNoteSnapshot({snapshot,showChart=false}) {
                 <Tag>{snapshot.data_source==='weighted'?'加权指数':/\d{3,4}$/.test(snapshot.symbol)?'具体合约':'主力连续'}</Tag>
             </div>
         </div>
-        {showChart && <div className="replay-note-chart" role="img" aria-label={`保存时最近 ${candles.length} 根 K 线`}>
-            <SnapshotChart candles={candles}/>
-        </div>}
+        {showChart && <SnapshotCharts snapshot={snapshot}/>}
         <dl className="replay-note-metrics">
             {prices.map(([name,value])=><div key={name}><dt>{name}</dt><dd>{noteNumber(value)}</dd></div>)}
         </dl>
@@ -68,7 +113,7 @@ export function ReplayNoteSnapshot({snapshot,showChart=false}) {
     </section>;
 }
 
-export function ReplayNoteDrawer({snapshot,onClose}) {
+export function ReplayNoteDrawer({snapshot,onClose,open=true}) {
     const [noteId]=useState(()=>crypto.randomUUID());
     const [content,setContent]=useState('');
     const [saving,setSaving]=useState(false);
@@ -92,7 +137,7 @@ export function ReplayNoteDrawer({snapshot,onClose}) {
         }
     };
 
-    return <Drawer title="回测想法" open width="min(560px, 100vw)" placement="right" maskClosable={false}
+    return <Drawer title="回测想法" open={open} width="min(560px, 100vw)" placement="right" maskClosable={false}
         closable={!saving} keyboard={!saving} onClose={onClose} extra={<Button type="primary" loading={saving}
             disabled={!content.trim()} onClick={save}>保存心得</Button>}>
         <Form layout="vertical" className="replay-note-form">
