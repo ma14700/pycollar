@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import re
-from datetime import timedelta
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -10,6 +9,8 @@ import pandas as pd
 
 from .constants import get_multiplier
 from .data_loader import fetch_data
+from .bar_clock import bar_ends, trading_days
+from .a_grade_report import build_a_grade_report, open_trade_valuation
 
 
 CHECK_LABELS = {
@@ -57,18 +58,6 @@ def _add_60m_indicators(df: pd.DataFrame) -> pd.DataFrame:
     out["rng"] = out["High"] - out["Low"]
     out["avg_rng_20"] = out["rng"].rolling(20).mean()
     return out
-
-
-def _infer_trade_date(ts: pd.Timestamp):
-    d = ts.date()
-    if ts.hour >= 20:
-        d = d + timedelta(days=1)
-        while d.weekday() >= 5:
-            d = d + timedelta(days=1)
-    elif ts.hour < 6:
-        while d.weekday() >= 5:
-            d = d + timedelta(days=1)
-    return d
 
 
 def _safe_float(val, ndigits: int = 2) -> Optional[float]:
@@ -227,6 +216,9 @@ def run_a_grade_backtest(
     hw_map = hw.to_dict("index")
     dc_dates = list(dc["date"])
     dw_dates = list(dw["date"])
+    known_days = trading_days(hc.index, dc_dates + dw_dates).date
+    contract_ends = bar_ends(hc, '60', data_provider)
+    weighted_ends = dict(zip(hw.index, bar_ends(hw, '60', data_provider)))
     dc_map = {row["date"]: row for _, row in dc.iterrows()}
     dw_map = {row["date"]: row for _, row in dw.iterrows()}
 
@@ -260,7 +252,7 @@ def run_a_grade_backtest(
         window_indices.append(i)
 
         r = hc.iloc[i]
-        tdate = _infer_trade_date(dt)
+        tdate = known_days[i]
         trading_dates.append(tdate.isoformat())
         prev_dc = _prev_daily(dc_map, dc_dates, tdate)
         prev_dw = _prev_daily(dw_map, dw_dates, tdate)
@@ -283,7 +275,8 @@ def run_a_grade_backtest(
             continue
 
         rw = hw_map.get(dt)
-        if rw is None or pd.isna(r["ma55"]) or pd.isna(rw["ma55"]) or pd.isna(r["avg_rng_20"]):
+        if (rw is None or weighted_ends[dt] > contract_ends[i] or pd.isna(r["ma55"])
+                or pd.isna(rw["ma55"]) or pd.isna(r["avg_rng_20"])):
             continue
         if prev_dc is None or prev_dw is None or pd.isna(prev_dc["dkx"]) or pd.isna(prev_dw["dkx"]):
             continue
@@ -399,53 +392,14 @@ def run_a_grade_backtest(
                 }
                 break
 
-    # Mark open trade if still active at end of window
+    # Keep a valuation row for K-line review, separate from executed exits.
     if in_pos is not None and window_indices:
         last_i = window_indices[-1]
-        _settle_trade(
-            in_pos, float(hc.iloc[last_i]["Close"]), "OPEN", hc.index[last_i],
-            len(window_indices) - 1, multiplier, round_trip_cost,
-        )
+        price = float(hc.iloc[last_i]["Close"])
+        in_pos["valuation"] = open_trade_valuation(in_pos, price, multiplier, round_trip_cost)
+        _settle_trade(in_pos, price, "OPEN", hc.index[last_i], len(window_indices) - 1, multiplier, round_trip_cost)
         trades.append(in_pos)
-
-    # Compute cumulative equity R curves (All A-Grade vs Pure 6/6)
-    cum_all = 0.0
-    cum_6 = 0.0
-    peak_all = 0.0
-    max_dd_r = 0.0
-    equity_curve = []
-    for t in trades:
-        cum_all = round(cum_all + t["r_mult"], 2)
-        if t["score"] == 6:
-            cum_6 = round(cum_6 + t["r_mult"], 2)
-        if cum_all > peak_all:
-            peak_all = cum_all
-        max_dd_r = min(max_dd_r, round(cum_all - peak_all, 2))
-        t["cum_r"] = cum_all
-        t["cum_r_6of6"] = cum_6
-        equity_curve.append({
-            "id": t["id"],
-            "date": t["entry_time"],
-            "score": t["score"],
-            "r_mult": t["r_mult"],
-            "cum_r": cum_all,
-            "cum_r_6of6": cum_6,
-        })
-
-    # Clean internal tracking fields
-    for t in trades:
-        for k in ("cur_stop", "locked_pts", "rem_weight"):
-            t.pop(k, None)
-
-    wins = [t for t in trades if t["r_mult"] > 0.2]
-    bes = [t for t in trades if -0.2 <= t["r_mult"] <= 0.2]
-    losses = [t for t in trades if t["r_mult"] < -0.2]
-    t6 = [t for t in trades if t["score"] == 6]
-    t5 = [t for t in trades if t["score"] == 5]
-
-    gross_win = sum(t["r_mult"] for t in trades if t["r_mult"] > 0)
-    gross_loss = abs(sum(t["r_mult"] for t in trades if t["r_mult"] < 0))
-    avg_1r_pts = round(float(np.mean([t["risk_pts"] for t in trades])), 2) if trades else 0.0
+    report = build_a_grade_report(trades, multiplier)
 
     # Build K-line payload for window_indices
     win_df = hc.iloc[window_indices]
@@ -497,27 +451,7 @@ def run_a_grade_backtest(
             "weighted": hw_raw.attrs.get("data_info", {}),
             "bars_60m": len(window_indices),
         },
-        "summary": {
-            "total_trades": len(trades),
-            "count_6of6": len(t6),
-            "count_5of6": len(t5),
-            "wins": len(wins),
-            "breakevens": len(bes),
-            "losses": len(losses),
-            "win_rate_pct": round((len(wins) / len(trades)) * 100.0, 1) if trades else 0.0,
-            "non_loss_rate_pct": round(((len(wins) + len(bes)) / len(trades)) * 100.0, 1) if trades else 0.0,
-            "net_r": round(cum_all, 2),
-            "net_r_6of6": round(sum(t["r_mult"] for t in t6), 2),
-            "net_r_5of6": round(sum(t["r_mult"] for t in t5), 2),
-            "net_pts": round(sum(t["pnl_pts"] for t in trades), 2),
-            "net_pnl_per_lot": round(sum(t["pnl_per_lot"] for t in trades), 2),
-            "max_drawdown_r": round(max_dd_r, 2),
-            "profit_factor": round(gross_win / gross_loss, 2) if gross_loss > 0 else (99.0 if gross_win > 0 else 0.0),
-            "avg_1r_pts": avg_1r_pts,
-            "avg_1r_per_lot": round(avg_1r_pts * multiplier, 2),
-        },
-        "equity_curve": equity_curve,
-        "trades": trades,
+        **report,
         "kline": kline,
         "daily_kline": daily_kline,
     }

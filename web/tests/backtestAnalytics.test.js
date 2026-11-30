@@ -22,7 +22,8 @@ test('zero results remain zero and missing data is not fabricated into profitabl
 test('history filters compose strategy, symbol, query, outcome, and Beijing save date', () => {
     const rows = [normalizeHistoryRecord({ id: 1, symbol: 'RB0', strategy_name: 'demo', net_profit: 5, final_value: 1005, timestamp: '2026-10-27T17:00:00', strategyLabel: '均线策略' }),
         normalizeHistoryRecord({ id: 2, symbol: 'AG0', strategy_name: 'demo', net_profit: -5, final_value: 995, timestamp: '2026-10-26T17:00:00' })];
-    assert.deepEqual(filterHistoryRecords(rows, { query: '均线', symbol: 'RB0', strategy: 'demo', outcome: 'profit', start: '2026-10-28', end: '2026-10-28' }).map(row => row.id), [1]);
+    assert.deepEqual(filterHistoryRecords(rows, { query: '均线', symbol: 'RB0', strategy: 'demo', outcome: 'profit', start: '2026-10-27', end: '2026-10-27' }).map(row => row.id), [1]);
+    assert.equal(rows[0].savedAt, normalizeHistoryRecord({timestamp: '2026-10-27T09:00:00Z'}).savedAt);
     assert.equal(filterHistoryRecords(rows, { symbol: 'RB0', outcome: 'loss' }).length, 0);
 });
 

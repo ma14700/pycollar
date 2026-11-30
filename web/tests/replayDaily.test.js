@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildReplayDaily,buildReplayHourly,buildReplayWeekly,buildWeightedReplayWeekly,candleRange,replayRangeAverage,replayTradingDay} from '../src/utils/replayDaily.js';
+
+test('weekly reference uses completed bars even when both feeds share a start label', () => {
+    const daily={dates:['2026-11-19','2026-11-20'],ohlc:[[100,104,98,105],[104,106,103,108]]};
+    const weighted={dates:['2026-11-20 10:00:00','2026-11-20 11:15:00'],bar_end_ms:[1000,2000],
+        ohlc:[[104,105,100,106],[105,999,104,999]]};
+    const available=buildWeightedReplayWeekly(daily,weighted,'2026-11-20 11:15:00',false,1500);
+    assert.equal(available.currentBars,1);
+    assert.equal(available.ohlc.at(-1)[1],105);
+    assert.equal(buildWeightedReplayWeekly(daily,weighted,'2026-11-20 11:15:00',false,2000).ohlc.at(-1)[1],999);
+    assert.equal(buildWeightedReplayWeekly(daily,null,'2026-11-20 11:15:00',false,1500).currentBars,0);
+});
 import {calculateDkx} from '../src/utils/dkx.js';
 
 test('QK uses up to 50 candle ranges through the current replay bar',()=>{

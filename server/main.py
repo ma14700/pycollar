@@ -7,7 +7,6 @@ import sys
 import os
 import json
 import logging
-from requests.exceptions import RequestException
 from uuid import UUID
 
 logger = logging.getLogger(__name__)
@@ -18,12 +17,17 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import akshare as ak
 import datetime
 from core.engine import BacktestEngine
+from core import strategy
+from core.backtest_market import warmup_start
+from core.batch_market import BatchMarketRegistry, market_key
+from core.result_window import timestamp
 from core.errors import internal_error, unexpected_error
 from core.database import init_db, SessionLocal, BacktestRecord, SimulationRecord, BacktestNote
 from core.backtest_notes import BacktestNotePayload, save_note, note_summary
-from core.history import history_page, summary_query, summary
-from core.optimizer import StrategyOptimizer
-from core.constants import get_multiplier, FUTURES_MULTIPLIERS, FUTURES_NAMES
+from core.history import archive_page, history_page, summary_query, summary
+from core.optimizer import OPTIMIZABLE_STRATEGIES, StrategyOptimizer
+from core.data_loader import fetch_futures_data
+from core.constants import FUTURES_MULTIPLIERS, FUTURES_NAMES
 from core.tq_provider import provider_status, fetch_tq_quote, fetch_tq_contracts, tq_symbol
 from core.gm_provider import provider_status as gm_provider_status, fetch_gm_quote, fetch_gm_contracts
 from core.market_cache import MarketCache, ResourceValue
@@ -31,11 +35,12 @@ from core.contract_backtest import contract_scope
 from core.candle_compare import compare_market_candles
 from core.cross_probability import market_cross_probability
 from core.simulated_market import load_replay_market, load_replay_daily
-from core.simulation_history import save_snapshot, summarize as simulation_summary
+from core.simulation_history import save_snapshot, SnapshotConflict, simulation_page, summarize as simulation_summary
 from core.recent_news import get_recent_news
 from core.jin10_mcp import status as jin10_mcp_status
 from core.market_quotes import get_market_quotes
 from core.a_grade_backtest import run_a_grade_backtest
+from core.keep_simple_v2_report import run_keep_simple_v2_backtest
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
@@ -121,6 +126,7 @@ class CandleCompareRequest(BaseModel):
     top_k: int = Field(default=5, ge=1, le=20)
     min_similarity: float = Field(default=0, ge=0, le=100, allow_inf_nan=False)
     continuation_bars: int = Field(default=20, ge=0, le=200)
+    exclude_overlapping_samples: bool = False
     ma_periods: List[Literal[20, 60, 144]] = Field(default_factory=list, max_length=3)
     target_end: Optional[str] = None
     search_start: Optional[str] = None
@@ -184,7 +190,6 @@ class SimulationSnapshot(BaseModel):
 
 
 def normalize_simulation_record_id(record_id: str):
-    from uuid import UUID
     try:
         return str(UUID(record_id))
     except (ValueError, AttributeError):
@@ -194,14 +199,22 @@ def normalize_simulation_record_id(record_id: str):
 @app.put('/api/simulation-records/{record_id}')
 def put_simulation_record(record_id: str, snapshot: SimulationSnapshot, db: Session = Depends(get_db)):
     canonical_id = normalize_simulation_record_id(record_id)
-    save_snapshot(db, canonical_id, snapshot.revision, snapshot.model_dump(mode='json'))
+    try:
+        save_snapshot(db, canonical_id, snapshot.revision, snapshot.model_dump(mode='json'))
+    except SnapshotConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from None
     return {'id':canonical_id, 'status':'saved'}
 
 
 @app.get('/api/simulation-records')
-def list_simulation_records(db: Session = Depends(get_db)):
-    rows = db.query(SimulationRecord).order_by(SimulationRecord.updated_at.desc(), SimulationRecord.id.desc()).all()
-    return {'items':[simulation_summary(row) for row in rows]}
+def list_simulation_records(db: Session = Depends(get_db), *,
+                            page: Annotated[int, Query(ge=1)] = 1, limit: Annotated[int, Query(ge=1, le=100)] = 10,
+                            query: Annotated[str, Query(max_length=100)] = '',
+                            provider: Literal['tqsdk', 'gm', 'akshare'] | None = None,
+                            position: bool | None = None, sort: str = 'updated_at',
+                            direction: Literal['asc', 'desc'] = 'desc'):
+    return simulation_page(db, page=page, limit=limit, query=query, provider=provider,
+                           position=position, sort=sort, direction=direction)
 
 
 @app.get('/api/simulation-records/{record_id}')
@@ -382,7 +395,7 @@ def _build_symbols(market_type):
 def get_symbols(market_type: str = 'futures'):
     if market_type not in ('futures', 'stock'):
         return {"error": "Invalid market_type"}
-    cache_key = 'symbols:v2:futures' if market_type == 'futures' else 'symbols:v1:stock'
+    cache_key = 'symbols:v3:futures' if market_type == 'futures' else 'symbols:v1:stock'
     return MarketCache().resource(cache_key, lambda: _build_symbols(market_type),
                                    ttl=86400 if market_type == 'futures' else 21600)
 
@@ -421,54 +434,10 @@ def get_latest_quote(symbol: str, market_type: str = 'futures', data_source: str
                  price = float(latest['close'])
                  date = str(latest['date'])
         else:
-            fetch_symbol = symbol
-            if data_source == 'weighted':
-                # 尝试将主力合约代码转换为加权代码
-                # 用户反馈：加权一般是888 (如 SH888)
-                if symbol.endswith('0'):
-                    fetch_symbol = symbol.replace('0', '888')
-                elif symbol.endswith('888'):
-                    fetch_symbol = symbol
-                else:
-                    fetch_symbol = symbol + '888'
-            
-            # 尝试获取数据
-            try:
-                df = ak.futures_zh_daily_sina(symbol=fetch_symbol)
-            except Exception:
-                df = None
-            
-            # 如果首选代码失败，尝试 fallback (仅在 weighted 模式下)
-            if (df is None or df.empty) and data_source == 'weighted':
-                print(f"Quote: {fetch_symbol} failed, trying alternatives...")
-                alternatives = []
-                base_symbol = symbol.rstrip('0') if symbol.endswith('0') else symbol.replace('888', '')
-                alternatives.append(f"{base_symbol}13")
-                alternatives.append(f"{base_symbol}Index")
-                alternatives.append(f"{base_symbol}88")
-                
-                for alt in alternatives:
-                    try:
-                         df = ak.futures_zh_daily_sina(symbol=alt)
-                         if df is not None and not df.empty:
-                             print(f"Quote: Found alternative {alt}")
-                             fetch_symbol = alt
-                             break
-                    except (ValueError, TypeError, RequestException):
-                        logger.debug("Alternative quote lookup failed", exc_info=True)
-                
-                # 如果还是没找到，回退到主力
-                if df is None or df.empty:
-                     print(f"Quote: Fallback to main contract {symbol}")
-                     fetch_symbol = symbol if not symbol.endswith('888') else symbol.replace('888', '0')
-                     df = ak.futures_zh_daily_sina(symbol=fetch_symbol)
+            frame = fetch_futures_data(symbol, period='daily', data_source=data_source)
+            price = float(frame.Close.iloc[-1])
+            date = str(frame.index[-1].date())
 
-            if df is None or df.empty:
-                raise HTTPException(status_code=404, detail="Symbol not found")
-            latest = df.iloc[-1]
-            price = float(latest['close'])
-            date = str(latest['date'])
-        
         return {
             "symbol": symbol,
             "price": price,
@@ -481,17 +450,55 @@ def get_latest_quote(symbol: str, market_type: str = 'futures', data_source: str
     except Exception:
         raise internal_error('行情读取失败，请稍后重试') from None
 
-@app.post("/api/backtest")
-def run_backtest(request: BacktestRequest):
+def resolve_backtest_contract(request):
     if request.contract_month:
+        scope = contract_scope(request.symbol, request.contract_month, request.market_type,
+                               request.data_provider, request.data_source)
+        return request.model_copy(update=scope)
+    return request
+
+
+batch_markets = BatchMarketRegistry()
+
+
+class BatchMarketRequest(BaseModel):
+    batch_id: UUID
+    tasks: List[BacktestRequest] = Field(min_length=2, max_length=5000)
+
+
+@app.post('/api/backtest/batch-market')
+def prepare_batch_market(batch: BatchMarketRequest):
+    warmups = {}
+    for task in batch.tasks:
         try:
-            scope = contract_scope(request.symbol, request.contract_month, request.market_type,
-                                   request.data_provider, request.data_source)
-            request = request.model_copy(update=scope)
-        except ValueError as error:
-            raise HTTPException(status_code=400, detail=str(error)) from None
+            req = resolve_backtest_contract(task)
+            if not req.start_date:
+                continue
+            cls = getattr(strategy, req.strategy_name)
+            params = {**dict(cls.params._getitems()), **req.strategy_params}
+            start = warmup_start(timestamp(req.start_date, '开始日期'), req.period, params)
+        except (AttributeError, ValueError, TypeError, OverflowError):
+            continue  # The corresponding item reports its own validation error.
+        args = dict(symbol=req.symbol, period=req.period, market_type=req.market_type,
+                    end_date=req.end_date, data_source=req.data_source, data_provider=req.data_provider,
+                    cache_contract=True, required_start_date=req.start_date)
+        if req.synthesize_60 and req.period == '60':
+            args['synthesize_60'] = True
+        key = market_key(args)
+        warmups[key] = min(warmups.get(key, start), start)
+    batch_markets.get(batch.batch_id, warmups)
+    return {'batch_id': str(batch.batch_id)}
+
+
+@app.post("/api/backtest")
+def run_backtest(request: BacktestRequest, batch_id: UUID | None = None):
+    try:
+        request = resolve_backtest_contract(request)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
     print(f"收到回测请求: {request.symbol}, {request.period}, {request.market_type}, {request.strategy_params}, 策略: {request.strategy_name}, 自动优化: {request.auto_optimize}, 时间段: {request.start_date} - {request.end_date}")
-    engine = BacktestEngine()
+    scope = batch_markets.get(batch_id) if batch_id else None
+    engine = BacktestEngine(scope) if scope else BacktestEngine()
     
     # 1. 运行初始回测
     result = engine.run(
@@ -511,55 +518,22 @@ def run_backtest(request: BacktestRequest):
     if "error" in result:
         raise HTTPException(status_code=400, detail=result["error"])
         
-    # 计算初始收益率
-    initial_cash = result['metrics']['initial_cash']
-    final_value = result['metrics']['final_value']
-    net_profit = result['metrics']['net_profit']
-    return_rate = (net_profit / initial_cash) * 100
-    
-    # 2. 检查是否需要自动优化
-    optimized_result = None
-    optimized_params = None
-    
-    if request.auto_optimize and request.strategy_name != 'MA20MA55RR3Strategy' and return_rate < 20.0:
-        optimizer = StrategyOptimizer()
-        best_params, best_res = optimizer.optimize(
-            symbol=request.symbol, 
-            period=request.period, 
-            initial_params=request.strategy_params,
-            target_return=20.0,
-            start_date=request.start_date,
-            end_date=request.end_date,
-            strategy_name=request.strategy_name,
-            data_source=request.data_source,
-            data_provider=request.data_provider,
-            market_type=request.market_type,
-            initial_cash=request.initial_cash,
-            contract_month=request.contract_month,
-            baseline_result=result, synthesize_60=request.synthesize_60
-        )
-        if best_res:
-             optimized_result = best_res
-             optimized_params = best_params
-             
-    message_str = "回测完成"
-    if optimized_result:
-        message_str += " (已自动优化)"
-        
-    # Construct response compatible with frontend
-    response = result.copy()
-    if optimized_result:
-        response['optimization_info'] = {
-            'triggered': True,
-            'message': message_str,
-            'original_return': return_rate,
-            'optimized_return': (optimized_result['metrics']['net_profit'] / optimized_result['metrics']['initial_cash']) * 100,
-            'optimized_result': optimized_result # Include full optimized result if needed
-        }
-    else:
-        response['optimization_info'] = {'triggered': False}
-        
-    return response
+    result['optimization_info'] = {'triggered': False}
+    if request.auto_optimize and request.strategy_name in OPTIMIZABLE_STRATEGIES:
+        # Specific contracts are already resolved. Passing contract_month again
+        # would reset the split dates to the full delivery window.
+        try:
+            optimizer = StrategyOptimizer(engine) if scope else StrategyOptimizer()
+            result['optimization_info'] = optimizer.validate_candidate(
+                result, symbol=request.symbol, period=request.period, initial_params=request.strategy_params,
+                strategy_name=request.strategy_name, data_provider=request.data_provider, data_source=request.data_source,
+                market_type=request.market_type, initial_cash=request.initial_cash, synthesize_60=request.synthesize_60,
+            )
+        except Exception:
+            logger.exception('Backtest candidate validation failed')
+            result['optimization_info']['message'] = '样本外验证未完成，已保留原始回测报告。'
+    return result
+
 
 STRATEGY_CODE_MODULES = (
     ('strategy.py', '主策略模块 (strategy.py)'),
@@ -643,6 +617,22 @@ def paged_backtests(cursor: Annotated[Optional[int], Query(gt=0)] = None,
                     limit: Annotated[int, Query(ge=1, le=500)] = 200,
                     db: Session = Depends(get_db)):
     return history_page(db, cursor=cursor, limit=limit)
+
+
+@app.get('/api/backtest/archive')
+def get_backtest_archive(page: Annotated[int, Query(ge=1)] = 1,
+                         limit: Annotated[int, Query(ge=1, le=100)] = 10,
+                         query: Annotated[str, Query(max_length=100)] = '', symbol: str | None = None,
+                         strategy: str | None = None, outcome: Literal['profit', 'loss', 'flat'] | None = None,
+                         start: datetime.date | None = None, end: datetime.date | None = None,
+                         sort: Literal['savedAt', 'returnPct', 'netProfit', 'drawdownPct'] = 'savedAt',
+                         direction: Literal['asc', 'desc'] = 'desc', charts: bool = True,
+                         alias_symbols: Annotated[list[str] | None, Query(max_length=200)] = None,
+                         alias_strategies: Annotated[list[str] | None, Query(max_length=200)] = None,
+                         db: Session = Depends(get_db)):
+    return archive_page(db, page=page, limit=limit, query=query, symbol=symbol, strategy=strategy, outcome=outcome,
+                        start=start, end=end, sort=sort, direction=direction, charts=charts,
+                        alias_symbols=alias_symbols or (), alias_strategies=alias_strategies or ())
 
 
 @app.get("/api/backtest/{record_id}")
@@ -790,6 +780,24 @@ def a_grade_backtest(request: AGradeBacktestRequest):
         raise HTTPException(status_code=400, detail=str(error)) from None
     except Exception:
         raise internal_error('A级单回测计算失败，请稍后重试') from None
+
+
+class KeepSimpleV2BacktestRequest(BaseModel):
+    symbol: str = Field(min_length=2, max_length=24, pattern=r'^[A-Za-z]+(?:0|99)$')
+    start_date: datetime.date | None = None
+    end_date: datetime.date | None = None
+    data_provider: Literal['tqsdk', 'gm'] = 'tqsdk'
+    cooling_enabled: bool = False
+
+
+@app.post("/api/a-grade/keep-simple-v2")
+def keep_simple_v2_backtest(request: KeepSimpleV2BacktestRequest):
+    try:
+        return run_keep_simple_v2_backtest(**request.model_dump())
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    except Exception:
+        raise internal_error('Keep Simple v2.0 回测计算失败，请稍后重试') from None
 
 if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=8000)

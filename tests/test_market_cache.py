@@ -122,11 +122,49 @@ class MarketCacheTests(unittest.TestCase):
         self.assertEqual(load.call_count, 2)
 
     def test_provider_symbol_and_period_are_isolated(self):
-        load = Mock(return_value=frame(['2026-01-05']))
+        load = Mock(return_value=frame(['2026-04-23']))
         for provider, symbol, period in [('tqsdk', 'JM2605', 'daily'), ('akshare', 'JM2605', 'daily'),
                                          ('tqsdk', 'RB2605', 'daily'), ('tqsdk', 'JM2605', '5')]:
             self.cache.candles(provider, symbol, period, load, end_date='2026-04-23')
         self.assertEqual(load.call_count, 4)
+
+    def test_missing_tail_and_legacy_overbroad_bounds_trigger_refetch(self):
+        load = Mock(return_value=frame(pd.bdate_range('2026-10-08', '2026-10-09'), complete=False))
+        options = dict(start_date='2026-10-08', end_date='2026-10-20')
+        with self.assertRaises(ValueError):
+            self.candles(load, **options)
+        with contextlib.closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute('UPDATE candle_coverage SET upper_bound=?', (mc._seconds('2026-10-30'),))
+        with self.assertRaises(ValueError):
+            self.candles(load, **options)
+        load.return_value = frame(pd.bdate_range('2026-10-08', '2026-10-20'), complete=False)
+        self.assertEqual(self.candles(load, **options).index.max(), pd.Timestamp('2026-10-20'))
+        self.assertEqual(self.candles(load, **options).attrs['data_info']['cache_status'], 'hit')
+        self.assertEqual(load.call_count, 3)
+
+    def test_holiday_tail_is_visible_reused_and_not_certified(self):
+        self.clock.return_value = pd.Timestamp('2026-10-07 16:00')
+        load = Mock(return_value=frame(['2026-09-29', '2026-09-30']))
+        def fetch():
+            return self.cache.candles('tqsdk', 'JM2701', 'daily', load, start_date='2026-09-29')
+        self.assertFalse(fetch().attrs['data_info']['coverage_verified'])
+        self.assertEqual(fetch().attrs['data_info']['cache_downloaded_bars'], 0)
+        self.assertEqual(load.call_count, 1)
+        self.clock.return_value += pd.Timedelta(seconds=mc.TAIL_TTL)
+        fetch()
+        self.assertEqual(load.call_count, 2)
+        with contextlib.closing(sqlite3.connect(self.path)) as connection:
+            self.assertEqual(connection.execute('SELECT COUNT(*) FROM candle_coverage').fetchone()[0], 1)
+
+    def test_expired_contract_reuses_a_post_delivery_download(self):
+        self.clock.return_value = pd.Timestamp('2026-10-29 16:00')
+        load = Mock(return_value=frame(['2026-05-12 14:00', '2026-05-13 14:00']))
+        def fetch():
+            return self.cache.candles('gm', 'JM2605', '60', load)
+        self.assertEqual(len(fetch()), 2)
+        self.clock.return_value += pd.Timedelta(days=30)
+        self.assertFalse(fetch().attrs['data_info']['coverage_verified'])
+        self.assertEqual(load.call_count, 1)
 
     def test_current_day_is_not_saved_until_daily_close_and_future_is_not_covered(self):
         self.clock.return_value = pd.Timestamp('2026-10-29 14:00')
@@ -154,6 +192,20 @@ class MarketCacheTests(unittest.TestCase):
         second = self.cache.candles('tqsdk', 'JM2701', '60', load)
         self.assertEqual(len(second), 2)
         self.assertEqual(load.call_count, 2)
+
+    def test_gm_actual_close_survives_cache_and_incomplete_bar_is_excluded(self):
+        self.clock.return_value = pd.Timestamp('2026-10-29 15:01')
+        source = frame(['2026-10-29 14:15', '2026-10-29 15:00'])
+        source['bar_end'] = pd.to_datetime(['2026-10-29 15:00', '2026-10-29 15:10'])
+        load = Mock(return_value=source)
+        result = self.cache.candles('gm','JM2701','60',load)
+        self.assertEqual(result['bar_end'].tolist(), [pd.Timestamp('2026-10-29 15:00')])
+        cached = self.cache.candles('gm','JM2701','60',load)
+        self.assertEqual(cached['bar_end'].tolist(), result['bar_end'].tolist())
+        self.assertEqual(load.call_count, 1)
+        self.clock.return_value = pd.Timestamp('2026-10-29 15:30')
+        restored = self.cache.candles('gm','JM2701','60',load)
+        self.assertEqual(restored['bar_end'].tolist(), source['bar_end'].tolist())
 
     def test_disconnected_windows_are_not_joined_into_indicator_warmup(self):
         self.clock.return_value = pd.Timestamp('2026-01-15 16:00')
@@ -210,6 +262,7 @@ class MarketCacheTests(unittest.TestCase):
             self.assertFalse(mc.is_contract(symbol))
 
     def test_tq_daily_and_weekly_share_cache_and_weekly_filters_after_aggregation(self):
+        self.clock.return_value = pd.Timestamp('2026-01-16 16:00')
         raw = serial(pd.bdate_range('2026-01-05', '2026-01-16').astype(str))
         with patch.object(tq, 'run_worker', return_value={'bars': raw, 'history_complete': True}) as worker:
             daily = data_loader.fetch_data('JM2605', 'daily', data_provider='tqsdk', cache_contract=True)
@@ -229,7 +282,28 @@ class MarketCacheTests(unittest.TestCase):
                 data_loader.fetch_data('JM2605', '5', cache_contract=True)
             daily.assert_not_called()
 
+    def test_sina_weekly_aggregates_the_whole_week_before_filtering_the_label(self):
+        source = pd.DataFrame({'date': pd.date_range('2025-05-12', periods=5), 'open': [90, 100, 100, 100, 100],
+                               'high': [120, 105, 105, 106, 106], 'low': [85, 99, 99, 99, 99],
+                               'close': [100, 101, 102, 103, 104], 'volume': [10, 1, 1, 1, 1]})
+        with patch.object(data_loader.ak, 'futures_zh_daily_sina', return_value=source):
+            weekly = data_loader.fetch_futures_data('JM0', 'weekly', '2025-05-14', '2025-05-16')
+            self.assertEqual(tuple(weekly.iloc[0][['Open', 'High', 'Low', 'Close', 'Volume']]), (90, 120, 85, 104, 14))
+            self.assertEqual(weekly.attrs['data_info']['period'], 'weekly')
+            with self.assertRaisesRegex(ValueError, '已完成行情'):
+                data_loader.fetch_futures_data('JM0', 'weekly', '2025-05-14', '2025-05-15')
+
+    def test_sina_continuous_cannot_substitute_daily_or_main_prices(self):
+        with patch.object(data_loader.ak, 'futures_zh_minute_sina', side_effect=ValueError('unavailable')), \
+                patch.object(data_loader.ak, 'futures_zh_daily_sina') as daily:
+            with self.assertRaises(ValueError):
+                data_loader.fetch_data('JM0', '60')
+            with self.assertRaises(ValueError):
+                data_loader.fetch_data('JM0', 'daily', data_source='weighted')
+            daily.assert_not_called()
+
     def test_akshare_contract_repeated_backtests_use_local_series(self):
+        self.clock.return_value = pd.Timestamp('2026-01-05 16:00')
         with patch.object(data_loader, 'fetch_futures_data', return_value=frame(['2026-01-05'])) as vendor:
             first = data_loader.fetch_data('JM2605', 'daily', cache_contract=True)
             second = data_loader.fetch_data('JM2605', 'daily', cache_contract=True)

@@ -11,6 +11,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'server'))
 from core.candle_compare import boundary, compare_market_candles, find_similar_candles
 
 
+class SampleOverlapTests(unittest.TestCase):
+    def test_adjacent_patterns_are_flagged_or_excluded_with_their_follow_through(self):
+        closes = np.arange(65, dtype=float) + 100
+        frame = pd.DataFrame({'Open':closes,'High':closes+1,'Low':closes-1,'Close':closes},
+                             index=pd.date_range('2025-01-01',periods=len(closes)))
+        options=dict(window_size=10,continuation_bars=20,top_k=3)
+        regular=find_similar_candles(frame,**options)['matches']
+        strict=find_similar_candles(frame,exclude_overlapping_samples=True,**options)['matches']
+        self.assertGreater(len(regular),1)
+        self.assertTrue(all(row['overlapping_ranks'] for row in regular))
+        self.assertEqual(len(strict),1)
+        self.assertEqual(strict[0]['overlapping_ranks'],[])
+        self.assertEqual(strict[0]['start'],regular[0]['start'])
+
+
 def sample():
     rng = np.random.default_rng(42)
     close = 100 + np.cumsum(rng.normal(0, 1, 180))

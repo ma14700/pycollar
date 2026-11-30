@@ -30,6 +30,8 @@ const fmtPct = (val) => {
   return num === null ? '—' : `${num > 0 ? '+' : ''}${num.toFixed(2)}%`;
 };
 
+const formatCostRate = value => `${(value * 100).toLocaleString('zh-CN', { maximumFractionDigits: 12 })}%`;
+
 const pnlColor = (val) => {
   const num = toNumber(val);
   if (num === null || num === 0) return 'var(--text-primary)';
@@ -48,6 +50,8 @@ const MetricsPanel = ({ metrics }) => {
   const capUsage = toNumber(metrics.max_capital_usage);
   const drawdown = toNumber(metrics.max_drawdown);
   const sharpe = toNumber(metrics.sharpe_ratio);
+  const commissionRate = formatCostRate(toNumber(metrics.commission_rate) ?? 0.0001);
+  const commissionPerLot = toNumber(metrics.commission_per_lot) ?? 0;
 
   const heroCards = [
     {
@@ -164,12 +168,13 @@ const MetricsPanel = ({ metrics }) => {
       label: '累计手续费',
       value: fmt(metrics.total_commission),
       icon: <WalletOutlined />,
-      tip: '所有实际成交的开平仓手续费之和，暂按成交名义金额的 0.01% / 边估算',
+      tip: `所有实际成交的开平仓手续费之和，按名义金额的 ${commissionRate} 加 ${commissionPerLot} 元/手计算（单边）`,
     },
   ];
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {verified && metrics.calculation_version < 3 && <Alert type="info" showIcon message="此报告早于成交边界及合约乘数修正；建议重新回测后再比较结果。" />}
       {!verified && <Alert type="warning" showIcon message="此结果使用旧计算口径，请重新运行回测以获得修正后的权益、回撤和单手统计。" />}
       {verified && !marginReturn && !stockReturn && <Alert type="warning" showIcon message="此记录的单手收益率按旧名义金额计算，重新回测后将按开仓保证金计算。" />}
 
@@ -241,7 +246,7 @@ const MetricsPanel = ({ metrics }) => {
 
       {verified && (
         <div style={{ color: 'var(--text-faint)', fontSize: 11, lineHeight: 1.6 }}>
-          手续费统一按成交额 0.01% / 边估算，未计滑点；期货按开仓均价冻结保证金并按 K 线盯市，未模拟保证金率调整及强平。成交基于 OHLC 近似撮合，旧记录需重新回测。
+          手续费率 {commissionRate} / 边，固定费 {commissionPerLot} 元/手 / 边，滑点率 {formatCostRate(toNumber(metrics.slippage_rate) ?? 0)}。期货按开仓均价冻结保证金并按 K 线盯市，未模拟保证金率调整及强平。成交基于 OHLC 近似撮合，旧记录需重新回测。
         </div>
       )}
     </div>

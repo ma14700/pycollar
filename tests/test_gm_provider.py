@@ -33,7 +33,9 @@ class GMProviderTests(unittest.TestCase):
         minute = rows(['2025-01-03'])
         minute[0].update(bob='2025-01-03T09:00:00+08:00', eob='2025-01-03T10:00:00+08:00')
         self.assertTrue(gm.normalize(minute, '60', now='2025-01-03 09:59:00+08:00').empty)
-        self.assertEqual(gm.normalize(minute,'60',now='2025-01-03 10:00:00+08:00').index[0],pd.Timestamp('2025-01-03 09:00:00'))
+        completed = gm.normalize(minute,'60',now='2025-01-03 10:00:00+08:00')
+        self.assertEqual(completed.index[0], pd.Timestamp('2025-01-03 09:00:00'))
+        self.assertEqual(completed['bar_end'].iloc[0], pd.Timestamp('2025-01-03 10:00:00'))
 
     def test_warmup_clips_only_when_the_requested_start_is_permitted(self):
         warning='掘金数据权限不足：查询起始日期不早于 2025-02-01'

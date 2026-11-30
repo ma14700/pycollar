@@ -16,6 +16,9 @@ class BaseStrategy(bt.Strategy):
         ('risk_per_trade', 0.02),
         ('equity_percent', 0.1),
         ('margin_rate', 0.1),
+        ('commission_rate', 0.0001),
+        ('commission_per_lot', 0.0),
+        ('slippage_rate', 0.0),
         ('size_mode', 'fixed'),
         ('fixed_size', 1),
         ('use_trailing_stop', False),
@@ -74,50 +77,24 @@ class BaseStrategy(bt.Strategy):
             if current_date < start_date:
                 return False
 
-        # 2. 检查数据结束 (强制平仓)
-        # 优先使用 buflen 判断 (回测模式)
-        is_near_end = False
-        if self.datas[0].buflen() > 0:
-            # 在倒数第二根K线时发出平仓指令，以便在最后一根K线执行
-            if len(self.datas[0]) == self.datas[0].buflen() - 1:
-                is_near_end = True
-
-        # 辅助使用 end_date 判断 (实盘或 buflen 无效时)
-        if not is_near_end and self.params.end_date:
-             current_date = self.datas[0].datetime.date(0)
-             end_date = self.params.end_date
-             if isinstance(end_date, str):
-                 end_date = datetime.datetime.strptime(end_date, '%Y-%m-%d').date()
-             if isinstance(end_date, datetime.datetime):
-                 end_date = end_date.date()
-
-             # 如果当前日期 >= 结束日期 (通常用于实盘手动停止时间点)
-             if current_date >= end_date:
-                 is_near_end = True
-
-        if is_near_end:
-            # 如果未禁用自动平仓，则执行平仓逻辑
-            if not self.params.disable_auto_close:
-                # Do not let a delayed signal open a new position on the last bar.
+        # The feed is sliced to the requested dates before Cerebro runs.
+        # On intraday data the first bar of the end date is not the last bar.
+        if not self.params.disable_auto_close and self.at_backtest_end():
+            if self.can_fill_forced_exit():
                 for pending in list(self.broker.get_orders_open()):
-                    if pending.owner is self and pending.info.get('execution_delay_bars', 1) > 1:
+                    if pending.owner is self and pending.alive():
                         pending.addinfo(end_of_backtest=True)
                         self.cancel(pending)
                         if self.order is not None and self.order.ref == pending.ref:
                             self.order = None
                 if self.position:
                     self.log('数据结束检查: 平掉所有持仓 (市价单)')
-                    # 使用 Market 单在下一根(即最后一根)K线开盘时立即成交，确保平仓成功
                     self.close(exectype=bt.Order.Market, force_execution=True)
-
-            # 无论是否平仓，如果接近结束，都停止处理新信号，除非禁用了自动平仓(意味着我们希望在扫描模式下看到最新的信号)
-            # 对于扫描模式，我们希望看到最新K线的信号，所以如果禁用了自动平仓，就不应该返回 False
-            if not self.params.disable_auto_close:
-                return False # 停止当前K线的其他信号处理
-
-        # 最后一根K线直接跳过，防止产生新信号
-        if self.datas[0].buflen() > 0 and len(self.datas[0]) >= self.datas[0].buflen():
-            if not self.params.disable_auto_close:
-                return False
-
+            return False
         return True
+
+    def at_backtest_end(self):
+        return self.data.buflen() > 0 and len(self.data) >= self.data.buflen() - 1
+
+    def can_fill_forced_exit(self):
+        return self.data.buflen() > 0 and len(self.data) == self.data.buflen() - 1

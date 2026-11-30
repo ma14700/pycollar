@@ -2,14 +2,18 @@ import React, { createContext, useState, useContext, useEffect, useSyncExternalS
 import axios from '../utils/api.js';
 import { message } from 'antd';
 import { createBacktestTask } from '../utils/backtestTask';
+import { createBacktestCheckpoint } from '../utils/backtestCheckpoint';
 import { createBacktestSaver } from '../utils/backtestSave';
 
 const BacktestContext = createContext();
 
 export const BacktestProvider = ({ children }) => {
   const [saveBacktestResults] = useState(() => createBacktestSaver(payload => axios.post('/api/backtest/save', payload)));
-  const [task] = useState(() => createBacktestTask(payload =>
-    axios.post('/api/backtest', payload).then(response => response.data)));
+  const [task] = useState(() => createBacktestTask((payload, batchId) =>
+    axios.post('/api/backtest', payload, {params: batchId ? {batch_id: batchId} : {}}).then(response => response.data),
+    Date.now, createBacktestCheckpoint(),
+    (batchId, tasks) => axios.post('/api/backtest/batch-market', { batch_id: batchId, tasks })));
+  useEffect(() => { void task.resume(); }, [task]);
   const taskState = useSyncExternalStore(task.subscribe, task.getSnapshot);
   const [symbols, setSymbols] = useState([]);
   const [savedFormValues, setSavedFormValues] = useState(null);
@@ -22,7 +26,7 @@ export const BacktestProvider = ({ children }) => {
 
   useEffect(() => {
     const run = taskState.activeRun;
-    if (!run || run.status === 'running') return;
+    if (!run || run.restored || run.status === 'running') return;
     if (run.status === 'failed') message.error(taskState.runError || '本次回测全部失败，请返回策略回测查看详情');
     else if (run.failed) message.warning(`回测完成：成功 ${run.total - run.failed}/${run.total}，请查看失败项`);
     else message.success(run.total > 1 ? `批量回测完成：成功 ${run.total}/${run.total}` : '回测完成');

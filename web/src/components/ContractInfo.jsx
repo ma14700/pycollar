@@ -6,6 +6,8 @@ const ContractInfo = ({ form, quoteInfo }) => {
   const initialCash = Form.useWatch('initial_cash', form);
   const contractMultiplier = Form.useWatch('contract_multiplier', form);
   const marginRate = Form.useWatch('margin_rate', form);
+  const commissionPercent = Form.useWatch('commission_percent', form);
+  const commissionPerLot = Form.useWatch('commission_per_lot', form);
   const marketType = Form.useWatch('market_type', form);
 
   if (!quoteInfo) return null;
@@ -15,7 +17,7 @@ const ContractInfo = ({ form, quoteInfo }) => {
     multiplier: contractMultiplier,
     initialCash,
     marginRate,
-    marketType,
+    marketType, commissionRate: (commissionPercent ?? 0.01) / 100, commissionPerLot: commissionPerLot ?? 0,
   });
   const display = (value, digits = 2) => (value === undefined ? '—' : value.toFixed(digits));
 

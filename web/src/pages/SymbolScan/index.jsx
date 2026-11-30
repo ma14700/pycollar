@@ -151,6 +151,7 @@ const SymbolScan = () => {
         } },
         ...latestColumns,
         { title: '最新K线收盘价', width: 165, render: (_, row) => <>{price(row.current_price)}
+            {row.data_info?.coverage_verified === false && <Tag color="warning">行情尾部未确认</Tag>}
             {row.data_info?.end && <><br /><small>{row.data_info.end}</small></>}</> },
         { title: '操作', width: 80, fixed: 'right', render: (_, row) => <Button type="link" size="small"
             disabled={!row.analysis_request} icon={<LineChartOutlined />} onClick={() => showDetail(row)}>详情</Button> },

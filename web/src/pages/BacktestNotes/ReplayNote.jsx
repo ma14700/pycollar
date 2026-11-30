@@ -5,6 +5,7 @@ import ThemedChart from '../../components/ThemedChart';
 import {useTheme} from '../../context/ThemeContext';
 import {getChartPalette} from '../../utils/chartTheme';
 import {candleRange} from '../../utils/replayDaily';
+import {randomId} from '../../utils/randomId.js';
 import './BacktestNotes.css';
 
 const decimal=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:8});
@@ -69,7 +70,7 @@ export function ReplayNoteSnapshot({snapshot,showChart=false}) {
 }
 
 export function ReplayNoteDrawer({snapshot,onClose}) {
-    const [noteId]=useState(()=>crypto.randomUUID());
+    const [noteId]=useState(randomId);
     const [content,setContent]=useState('');
     const [saving,setSaving]=useState(false);
     const [error,setError]=useState('');

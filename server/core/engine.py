@@ -8,14 +8,14 @@ from . import strategy
 from .parameters import execution_options, filter_strategy_params
 from .strategy_logging import make_logging_strategy
 from .result_window import result_window, timestamp
-from .constants import get_multiplier
+from .constants import FUTURES_MULTIPLIERS, get_multiplier
 from .contract_backtest import contract_scope
 from .execution_delay import SignalDelayBroker, execution_delay_params
 from .symbol_scan import ScanBroker
-from .daily_macd import align_daily_macd
+from .backtest_market import InsufficientMarketHistory, prepare_market
 from .chart_indicators import build_kline_payload
 from .accounting import (configure_accounting, closed_trade_stats, equity_statistics,
-                         AccountEquity, COMMISSION_RATE, METRICS_VERSION)
+                         AccountEquity, METRICS_VERSION)
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +32,14 @@ class DailyMACDStrategyData(StrategyData):
     params = (('daily_dif', 'daily_dif'), ('daily_dea', 'daily_dea'))
 
 class BacktestEngine:
+    def __init__(self, batch_market=None):
+        self.batch_market = batch_market
+
+    def _fetch_market(self, **request):
+        if self.batch_market is not None:
+            return self.batch_market.fetch(fetch_data, **request)
+        return fetch_data(**request)
+
     @staticmethod
     def _analysis_bar_limit(period, strategy_params, StrategyClass=None, scan_window=None):
         """Keep enough recent bars for MA144/55/20 warmup plus ~1 year of context."""
@@ -79,6 +87,10 @@ class BacktestEngine:
         StrategyClass = getattr(strategy, strategy_name)
         try:
             options = execution_options(strategy_params)
+            if options['optimal_entry']:
+                raise ValueError('开仓最优模式已停用：收盘确认的信号按后续 K 线撮合')
+            if market_type == 'futures' and symbol.upper().rstrip('0123456789') in FUTURES_MULTIPLIERS:
+                strategy_params['contract_multiplier'] = get_multiplier(symbol)
             strategy_params = {**dict(StrategyClass.params._getitems()),
                                **self._filter_params(StrategyClass, strategy_params)}
         except (ValueError, TypeError) as error:
@@ -90,112 +102,30 @@ class BacktestEngine:
         broker_class = ScanBroker if scan_window is not None else SignalDelayBroker
         cerebro.setbroker(broker_class(**delay_params))
         try:
-            configure_accounting(cerebro.broker, strategy_params, market_type)
+            commission = configure_accounting(cerebro.broker, strategy_params, market_type)
         except (ValueError, TypeError) as error:
             return {"error": str(error)}
         
-        # 检查是否开启“开仓最优模式” (Optimal Entry)
-        # 如果开启，启用 cheat_on_open 以便能在当前 K 线上以 Limit 价格成交
-        # NOTE: Remove from params to avoid passing to strategy __init__
-        if options['optimal_entry']:
-            cerebro.broker.set_coo(True)
-            print("DEBUG: Optimal Entry Mode Enabled (Cheat On Open = True)")
-        
-        # 1. 加载数据
-        data_warning = None
-        try:
-            # 自动调整开始日期以包含预热期 (日线与分钟线均尝试预热)
-            # 这样可以防止因数据过短导致指标无法计算
-            fetch_start_date = start_date
-            if start_date:
-                warmup_days = 432 if period == 'daily' else 150
-                if 'slow_period' in strategy_params:
-                    try:
-                        slow_p = int(strategy_params['slow_period'])
-                        warmup_days = max(warmup_days, slow_p * 3)
-                    except (ValueError, TypeError):
-                        pass
-
-                # 如果是周线，需要大幅增加预热天数 (一周7天，放大倍数)
-                if period == 'weekly':
-                    warmup_days = warmup_days * 7
-                    print(f"检测到周线模式，自动放大预热天数至: {warmup_days} 天")
-
-                req_dt = pd.to_datetime(start_date)
-                fetch_start_dt = req_dt - pd.Timedelta(days=warmup_days)
-                fetch_start_date = fetch_start_dt.strftime('%Y-%m-%d')
-                print(f"为了指标预热，自动调整请求开始日期: {start_date} -> {fetch_start_date}")
-
-            # 将 start_date 注入到策略参数中，用于严格控制交易开始时间
-            # 这样策略在 fetch_start_date 开始运行计算指标，但在 start_date 之前不进行交易
-            strategy_params['start_date'] = start_date
-            strategy_params['end_date'] = end_date # 注入结束日期，用于强制平仓
-
-            fetch_kwargs = {'synthesize_60': True} if synthesize_60 and period == '60' else {}
-            if max_history_bars is not None and data_provider == 'tqsdk' and start_date is None and history_start is None and as_of is None:
-                tq_len = max_history_bars * 5 + 20 if period == 'weekly' else max_history_bars + 20
-                fetch_kwargs['data_length'] = min(10000, tq_len)
-            df_raw = fetch_data(symbol=symbol, period=period, market_type=market_type, start_date=fetch_start_date, end_date=end_date, data_source=data_source, data_provider=data_provider,
-                                cache_contract=True, required_start_date=start_date, **fetch_kwargs)
-            if df_raw is not None:
-                df_raw = df_raw.copy()
-                if contract_info:
-                    df_raw = df_raw.loc[df_raw.index < pd.Timestamp(end_date) + pd.Timedelta(days=1)].copy()
-                if as_of:
-                    last_bar = pd.to_datetime(as_of)
-                    df_raw = df_raw.loc[df_raw.index <= last_bar].copy()
-                    if df_raw.empty or df_raw.index.max() != last_bar:
-                        raise ValueError('分析时的最后一根 K 线已不在当前行情中，请重新分析')
-                if history_start and not df_raw.empty:
-                    first_bar = pd.to_datetime(history_start)
-                    if first_bar not in df_raw.index:
-                        raise ValueError('分析时的历史起点已超出当前行情窗口，请重新分析后查看详情')
-                    df_raw = df_raw.loc[df_raw.index >= first_bar].copy()
-                elif max_history_bars is not None and start_date is None and len(df_raw) > max_history_bars:
-                    df_raw = df_raw.iloc[-max_history_bars:].copy()
-            
-            # 检查数据是否被截断 (数据源起始时间晚于请求时间 2 天以上)
-            if start_date and df_raw is not None and not df_raw.empty:
-                req_start = pd.to_datetime(start_date)
-                data_start = df_raw.index.min()
-                if data_start > req_start + pd.Timedelta(days=5): # 放宽到5天
-                    if data_provider in ('tqsdk', 'gm') and not (contract_info and df_raw.attrs.get('data_info', {}).get('history_complete')):
-                        label = '天勤免费滚动窗口' if data_provider == 'tqsdk' else '掘金可用行情'
-                        raise ValueError(f'{label}无法覆盖所选开始日期 {start_date}，当前最早数据为 {data_start}。请缩短范围或清空日期使用近期窗口。')
-                    data_warning = (f"【合约行情】{symbol} 的完整可用历史始于 {data_start.strftime('%Y-%m-%d')}，所选月份范围按实际行情回测。"
-                                    if contract_info and df_raw.attrs.get('data_info', {}).get('history_complete') else
-                                    f"【数据警告】数据源限制: 只能获取到 {data_start.strftime('%Y-%m-%d')} 之后的数据 (请求开始: {start_date})。免费接口通常仅提供最近约1000根K线(分钟级)。")
-                    print(data_warning)
-                    
-        except ValueError as ve:
-            # 捕获数据加载中抛出的已知错误（如日期范围不匹配）
-            return {"error": str(ve)}
-        except Exception as e:
-            logger.exception("Market data retrieval failed")
-            return {"error": "数据获取失败，请稍后重试或查看后端日志"}
-            
-        if df_raw is None or df_raw.empty:
-            return {"error": "未找到该品种的数据，请检查代码或日期范围"}
-
-        if contract_info and not ((df_raw.index >= pd.Timestamp(start_date)) &
-                                  (df_raw.index < pd.Timestamp(end_date) + pd.Timedelta(days=1))).any():
-            return {"error": f"{symbol} 在 {start_date} 至 {end_date} 内尚无可用行情，无法回测该合约"}
-
+        strategy_params.update(start_date=start_date, end_date=end_date)
         history_requirement = getattr(StrategyClass, 'required_bars', None)
-        if callable(history_requirement):
-            required_bars = history_requirement(strategy_params)
-            if len(df_raw) < required_bars:
-                return {"error": f"该策略至少需要 {required_bars} 根已完成 K 线用于均线与交叉确认，当前仅有 {len(df_raw)} 根，请扩大数据范围或更换周期",
-                        **({'status': 'insufficient_history'} if scan_window is not None else {})}
-            
-        if strategy_name == 'MA20MA60DailyMACDStrategy' and period != 'daily':
-            try:
-                daily = fetch_data(symbol=symbol, period='daily', market_type=market_type,
-                                   data_provider=data_provider, data_source=data_source, start_date=None,
-                                   end_date=end_date, cache_contract=True)
-                df_raw = align_daily_macd(df_raw, daily, period, market_type, daily_history_start)
-            except Exception as error:
-                return {"error": f"日线MACD过滤数据获取或计算失败: {error}"}
+        try:
+            prepared = prepare_market(
+                self._fetch_market, symbol=symbol, period=period, market_type=market_type,
+                data_provider=data_provider, data_source=data_source, start_date=start_date,
+                end_date=end_date, start=start, end=end, contract_info=contract_info, params=strategy_params,
+                required_bars=history_requirement(strategy_params) if callable(history_requirement) else None,
+                as_of=as_of, history_start=history_start, max_history_bars=max_history_bars,
+                synthesize_60=synthesize_60, use_daily_macd=strategy_name == 'MA20MA60DailyMACDStrategy',
+                daily_history_start=daily_history_start,
+            )
+        except InsufficientMarketHistory as error:
+            return {'error': str(error), **({'status': 'insufficient_history'} if scan_window is not None else {})}
+        except ValueError as error:
+            return {'error': str(error)}
+        except Exception:
+            logger.exception("Market data preparation failed")
+            return {'error': '数据获取失败，请稍后重试或查看后端日志'}
+        df_raw, data_warning = prepared.bars, prepared.warning
 
         # 转换 timeframe
         if period == 'weekly':
@@ -390,7 +320,10 @@ class BacktestEngine:
             "trades": final_trades,
             "metrics": {
                 "calculation_version": METRICS_VERSION,
-                "commission_rate": COMMISSION_RATE,
+                "commission_rate": commission.p.commission,
+                "commission_per_lot": commission.p.commission_per_lot,
+                "slippage_rate": cerebro.broker.p.slip_perc,
+                "contract_multiplier": commission.p.mult,
                 "accounting_model": 'entry_margin_mark_to_market' if market_type == 'futures' else 'stock_lots',
                 "initial_cash": initial_cash,
                 "final_value": cerebro.broker.getvalue(),

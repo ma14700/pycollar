@@ -2,6 +2,10 @@ import { getMA144ExitStrategy } from './ma144ExitStrategies.js';
 import { tomorrowStrategyOptions } from './tomorrowStrategy.js';
 import { strategyNameMap } from '../constants/index.js';
 
+export const OPTIMIZABLE_STRATEGIES = new Set([
+    'TrendFollowingStrategy', 'MA55BreakoutStrategy', 'DKXStrategy',
+    'DKXPartialTakeProfitStrategy', 'DKXFixedTPSLStrategy',
+]);
 export const strategyOptions = Object.entries({ ...Object.fromEntries(tomorrowStrategyOptions.map(item => [item.value,item.label])), ...strategyNameMap }).map(([value,label]) => ({value,label}));
 export const strategyParameterKeys = ['fast_period','slow_period','exit_period','ma_period','macd_fast','macd_slow','macd_signal','dkx_period','dkx_ma_period','atr_period','atr_multiplier','size_mode','risk_per_trade','equity_percent','take_profit_points','stop_loss_points','sl_mode','sl_value','tp_mode','tp_value','ma_type','risk_reward_ratio','allow_reverse','use_expma','exit_on_opposite_cross'];
 export const pickStrategyParameters = values => Object.fromEntries(strategyParameterKeys.filter(key => values[key] !== undefined).map(key => [key,values[key]]));
@@ -230,6 +234,9 @@ export function buildStrategyParameters(strategyType, values) {
       params.entry_delay_bars = Number(values.entry_delay_bars ?? 0);
       params.exit_delay_bars = Number(values.exit_delay_bars ?? 0);
 
+      params.commission_rate = Number(values.commission_percent ?? 0.01) / 100;
+      params.commission_per_lot = Number(values.commission_per_lot ?? 0);
+      params.slippage_rate = Number(values.slippage_percent ?? 0) / 100;
       params.margin_rate = marginRate;
       return params;
 }
