@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Button,
@@ -6,6 +6,9 @@ import {
   DatePicker,
   Empty,
   Form,
+  Input,
+  InputNumber,
+  Segmented,
   Select,
   Space,
   Switch,
@@ -27,10 +30,16 @@ import {
 import dayjs from 'dayjs';
 import axios from '../../utils/api.js';
 import { backtestErrorMessage } from '../../utils/backtestTask.js';
+import { contractWindow, filterContractMonthOptions } from '../../utils/contractBacktest';
+import { useContractCatalog } from '../../hooks/useContractCatalog';
+import { DEFAULT_FIXED_LOTS, DEFAULT_INITIAL_CASH } from '../../utils/tradingDefaults';
+import { useBacktest } from '../../context/BacktestContext';
 import { useTheme } from '../../context/ThemeContext';
 import { getChartPalette } from '../../utils/chartTheme';
 import ThemedChart from '../../components/ThemedChart';
+import ContractMonthLabel from '../../components/ContractMonthLabel';
 import { dailyCandleOption, hourlyCandleOption } from './candleCharts';
+import DecisionAudit, { RedLines, ScenarioPaths } from './DecisionAudit';
 import './AGradeBacktest.css';
 
 const { RangePicker } = DatePicker;
@@ -52,6 +61,7 @@ const REASON_META = {
   BE: { text: '保本出场', color: 'default' },
   'PARTIAL+BE': { text: '减半锁盈+保本', color: 'gold' },
   MA20_2_CLOSES: { text: '连续两根破 MA20', color: 'blue' },
+  SESSION_EXIT: { text: '闭市风控出场', color: 'default' },
   OPEN: { text: '持仓中', color: 'processing' },
 };
 const PROVIDERS = [
@@ -59,14 +69,6 @@ const PROVIDERS = [
   { value: 'tdx', label: '通达信直连' },
   { value: 'gm', label: '掘金量化' },
 ];
-
-function CoolingToggle({ checked = false, onChange, ...props }) {
-  if (typeof HTMLInputElement !== 'undefined' && 'switch' in HTMLInputElement.prototype) {
-    return <input {...props} className="ag-native-switch" type="checkbox" role="switch" switch="" checked={checked}
-      onChange={(event) => onChange?.(event.currentTarget.checked)}/>;
-  }
-  return <Switch {...props} checked={checked} onChange={onChange} checkedChildren="开" unCheckedChildren="关"/>;
-}
 
 function formatValue(value, digits = 2) {
   return Number.isFinite(value) ? value.toLocaleString('zh-CN', { maximumFractionDigits: digits }) : '—';
@@ -116,7 +118,7 @@ function TradeTags({ trade }) {
   </Space>;
 }
 
-function TradeInspector({ trade, checks }) {
+function TradeInspector({ trade, checks, redLineLabels }) {
   if (!trade) return null;
   const details = [
     ['进场', formatValue(trade.entry_price)],
@@ -124,7 +126,8 @@ function TradeInspector({ trade, checks }) {
     ['保本触发', formatValue(trade.be_price)],
     ['减半触发', formatValue(trade.partial_price)],
     ['1R 风险', `${formatValue(trade.risk_pts)} 点`],
-    ['仓位权重', `${formatValue(trade.position_weight)}x`],
+    ['初始仓位', `${trade.lots} 手 · ${formatValue(100 * trade.position_weight)}%`],
+    ['计划资金风险', `${formatValue(trade.risk_cash)} 元 · ${formatValue(trade.risk_pct)}%`],
     ['参考日线', trade.daily_date],
     ['加权 MA144', formatValue(trade.weighted_ma144)],
     ['加权总持仓单日变化', signedValue(trade.weighted_oi_pct, '%')],
@@ -146,6 +149,9 @@ function TradeInspector({ trade, checks }) {
     <dl className="ag-trade-levels">
       {details.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
     </dl>
+    {trade.add && <p>加仓 {trade.add.lots} 手 · {trade.add.time} · 成交 {formatValue(trade.add.price)} · 新止损 {formatValue(trade.add.stop)}</p>}
+    {trade.fills?.some(fill => fill.reason === 'PARTIAL') && trade.fills.filter(fill => fill.reason === 'PARTIAL').map(fill =>
+      <p key={fill.time}>减仓 {fill.lots} 手 · {fill.time} · 成交 {formatValue(fill.price)}</p>)}
     <details className="ag-trade-checks">
       <summary>六项评分 <span>{trade.score}/6 <DownOutlined /></span></summary>
       <ul>{['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map(key => (
@@ -156,6 +162,8 @@ function TradeInspector({ trade, checks }) {
         </li>
       ))}</ul>
     </details>
+    <RedLines decision={trade.audit} labels={redLineLabels}/>
+    <ScenarioPaths decision={trade.audit}/>
   </aside>;
 }
 
@@ -163,7 +171,10 @@ export default function AGradeBacktestPage() {
   const { isDark } = useTheme();
   const palette = useMemo(() => getChartPalette(isDark), [isDark]);
   const [form] = Form.useForm();
-  const coolingLabelId = useId();
+  const { only159Contracts } = useBacktest();
+  const product = Form.useWatch('product', form);
+  const provider = Form.useWatch('data_provider', form) || 'tqsdk';
+  const catalog = useContractCatalog(product, provider);
 
   const [futuresList, setFuturesList] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -173,6 +184,7 @@ export default function AGradeBacktestPage() {
   const [activeTab, setActiveTab] = useState('chart');
   const workspaceRef = useRef(null);
   const [selectedTradeId, setSelectedTradeId] = useState(null);
+  const [dailyTrack, setDailyTrack] = useState('contract');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -190,6 +202,15 @@ export default function AGradeBacktestPage() {
     if (activeRequest.current) return;
     const range = values.date_range || [dayjs().startOf('year'), dayjs()];
     const [start_date, end_date] = range.map((date) => date.format('YYYY-MM-DD'));
+    let macroCalendar = null;
+    if (values.macro_calendar?.trim()) {
+      try {
+        macroCalendar = JSON.parse(values.macro_calendar);
+      } catch {
+        setError('宏观日历须填写有效的 JSON。');
+        return;
+      }
+    }
 
     const controller = new AbortController();
     activeRequest.current = controller;
@@ -198,14 +219,19 @@ export default function AGradeBacktestPage() {
     try {
       const payload = {
         symbol: values.product,
+        contract_month: values.contract_month,
         start_date,
         end_date,
         data_provider: values.data_provider,
-        cooling_enabled: values.cooling_enabled === true,
+        initial_cash: values.initial_cash,
+        planned_lots: values.planned_lots,
+        scale_in: values.scale_in === true,
+        macro_calendar: macroCalendar,
       };
       const { data } = await axios.post('/api/a-grade/keep-simple-v2', payload, { signal: controller.signal });
       if (controller.signal.aborted) return;
       setResult(data);
+      setDailyTrack('contract');
       setSelectedTradeId(data?.trades?.length ? data.trades[0].id : null);
       message.success(`回测完成，${data.symbol} 已平仓 ${data.summary.trades} 笔`);
     } catch (err) {
@@ -219,8 +245,15 @@ export default function AGradeBacktestPage() {
   };
 
   const applyPreset = (preset) => {
-    form.setFieldValue('product', preset.product);
-    form.submit();
+    if (form.getFieldValue('product') !== preset.product) {
+      form.setFieldsValue({ product: preset.product, contract_month: undefined });
+    }
+  };
+
+  const chooseContract = month => {
+    const { start_date, end_date } = contractWindow(month);
+    const today = dayjs().format('YYYY-MM-DD');
+    form.setFieldValue('date_range', [dayjs(start_date), dayjs(today < end_date && today >= start_date ? today : end_date)]);
   };
 
   const selectedTrade = useMemo(() => {
@@ -239,12 +272,12 @@ export default function AGradeBacktestPage() {
     setSelectedTradeId(result.trades[nextIdx].id);
   };
 
-  const dailyOption = useMemo(() => dailyCandleOption(result?.daily_kline, result?.kline, selectedTrade, palette),
-    [result, selectedTrade, palette]);
+  const dailySeries = dailyTrack === 'weighted' ? result?.weighted_daily_kline : result?.daily_kline;
+  const dailyOption = useMemo(() => dailyCandleOption(dailySeries, result?.kline, selectedTrade, palette),
+    [dailySeries, result, selectedTrade, palette]);
   const hourlyOption = useMemo(() => hourlyCandleOption(result?.kline, result?.trades || [], selectedTrade, palette),
     [result, selectedTrade, palette]);
 
-  const coolingEnabled = result?.params?.cooling_enabled === true;
   const equityOption = useMemo(() => {
     const eq = result?.equity_curve || [];
     if (!eq.length) {
@@ -279,24 +312,16 @@ export default function AGradeBacktestPage() {
           itemStyle: { color: '#38bdf8' },
         },
         {
-          name: '基线加权 R',
+          name: '仓位加权 R',
           type: 'line',
           step: 'end',
           data: eq.map((x) => x.weighted_cum_r),
           lineStyle: { width: 2.5, color: '#f59e0b' },
           itemStyle: { color: '#f59e0b' },
         },
-        ...(coolingEnabled ? [{
-          name: '降温加权 R',
-          type: 'line',
-          step: 'end',
-          data: eq.map((x) => x.cooled_cum_r),
-          lineStyle: { width: 2.5, color: '#8b5cf6' },
-          itemStyle: { color: '#8b5cf6' },
-        }] : []),
       ],
     };
-  }, [result, palette, coolingEnabled]);
+  }, [result, palette]);
 
   const openTrade = (id) => {
     setSelectedTradeId(id);
@@ -350,12 +375,13 @@ export default function AGradeBacktestPage() {
   const metrics = summary ? [
     ['平仓笔数', formatValue(summary.trades, 0), `A ${summary.a_count} 笔 · B ${summary.b_count} 笔`],
     ['分仓加权收益', signedValue(summary.active_weighted_r, 'R'),
-      coolingEnabled ? `基线 ${signedValue(summary.weighted_r, 'R')}` : 'A 级 1.0x · B 级 0.4x',
+      '以初始手数占计划手数计权',
       returnTone(summary.active_weighted_r)],
     ['等权累计收益', signedValue(summary.equal_r, 'R'),
       `A ${signedValue(summary.a_r, 'R')} · B ${signedValue(summary.b_r, 'R')}`, returnTone(summary.equal_r)],
     ['等权累计点数', signedValue(summary.points, ' 点'),
       `Profit Factor ${summary.profit_factor === 'inf' ? '∞' : formatValue(summary.profit_factor)}`, returnTone(summary.points)],
+    ['已平仓盈亏', signedValue(summary.pnl_cash, ' 元'), `已实现后资金 ${formatValue(summary.final_equity)} 元`, returnTone(summary.pnl_cash)],
     ['已平仓胜率', hasClosedTrades ? `${formatValue(summary.win_rate_pct, 2)}%` : '—',
       `${summary.wins} 盈 · ${summary.breakevens} 平 · ${summary.losses} 亏${hasClosedTrades ? ` · 非亏率 ${formatValue(summary.non_loss_rate_pct, 2)}%` : ''}`],
   ] : [];
@@ -370,7 +396,7 @@ export default function AGradeBacktestPage() {
         <div className="ag-chart-toolbar">
           <div>
             <h3>K 线与交易信号</h3>
-            <span>{result.data_info.provider_symbol}</span>
+            <span>{result.data_info.contract_provider_symbol} · 加权 {result.data_info.provider_symbol}</span>
           </div>
           {hasTrades && <Space size={6} wrap>
             <Button size="small" icon={<LeftOutlined />} onClick={() => stepSelectedTrade(-1)}>上一笔</Button>
@@ -383,19 +409,20 @@ export default function AGradeBacktestPage() {
             <section className="ag-chart-plot ag-candle-panel" aria-labelledby="ag-daily-chart-title">
               <div className="ag-candle-heading">
                 <div>
-                  <h4 id="ag-daily-chart-title">日线</h4>
-                  <p>策略使用已收盘日线判断方向</p>
+                  <h4 id="ag-daily-chart-title">{dailyTrack === 'weighted' ? result.weighted_symbol : result.symbol} 日线</h4>
+                  <p>日线双轨核对 · MA144、DKX / MADKX</p>
                 </div>
-                {dailyOption && <span>{result.daily_kline.dates.length} 根</span>}
+                <Segmented aria-label="日线行情" value={dailyTrack} onChange={setDailyTrack}
+                  options={[{ label: '合约', value: 'contract' }, { label: '加权', value: 'weighted' }]}/>
               </div>
-              {dailyOption ? <ThemedChart option={dailyOption} height="clamp(280px, 38vh, 380px)" chartKey={`day-${replayChartKey}`}/> :
+              {dailyOption ? <ThemedChart option={dailyOption} height="clamp(280px, 38vh, 380px)" chartKey={`day-${dailyTrack}-${replayChartKey}`}/> :
                 <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该区间暂无可展示的日线"/>}
             </section>
             <section className="ag-chart-plot ag-candle-panel" aria-labelledby="ag-hourly-chart-title">
               <div className="ag-candle-heading">
                 <div>
-                  <h4 id="ag-hourly-chart-title">60 分钟 K 线</h4>
-                  <p>查看进出场与止损止盈</p>
+                  <h4 id="ag-hourly-chart-title">{result.symbol} 60 分钟 K 线</h4>
+                  <p>按交易时段聚合 15m · MA20、MA55 与 MACD</p>
                 </div>
                 {hourlyOption && <span>{result.kline.dates.length} 根</span>}
               </div>
@@ -403,7 +430,7 @@ export default function AGradeBacktestPage() {
                 <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该区间暂无可展示的 60 分钟线"/>}
             </section>
           </div>
-          <TradeInspector trade={selectedTrade} checks={result.check_labels || {}}/>
+          <TradeInspector trade={selectedTrade} checks={result.check_labels || {}} redLineLabels={result.red_line_labels}/>
         </div>
       </>,
     },
@@ -414,11 +441,10 @@ export default function AGradeBacktestPage() {
         <h3 id="ag-returns-title">已平仓累计 R</h3>
         {hasClosedTrades ? <figure className="ag-returns-figure">
           <figcaption id="ag-returns-caption">
-            等权最大回撤 {formatValue(summary.equal_max_dd_r, 3)}R · 基线加权最大回撤 {formatValue(summary.weighted_max_dd_r, 3)}R
-            {coolingEnabled && ` · 降温加权最大回撤 ${formatValue(summary.cooled_weighted_max_dd_r, 3)}R（基线减降温 ${signedValue(summary.weighted_dd_reduction_r, 'R', 3)}）`}
+            等权最大回撤 {formatValue(summary.equal_max_dd_r, 3)}R · 仓位加权最大回撤 {formatValue(summary.weighted_max_dd_r, 3)}R
           </figcaption>
           <div className="ag-chart-plot" role="img" aria-labelledby="ag-returns-title" aria-describedby="ag-returns-caption">
-            <ThemedChart option={equityOption} height={360} chartKey={`eq-${result.symbol}-${summary.trades}-${coolingEnabled}`}/>
+            <ThemedChart option={equityOption} height={360} chartKey={`eq-${result.symbol}-${summary.trades}`}/>
           </div>
         </figure> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="该区间暂无完整平仓，未生成累计曲线"/>}
       </div>,
@@ -444,7 +470,7 @@ export default function AGradeBacktestPage() {
         <div className="ag-page-icon" aria-hidden="true"><TrophyOutlined /></div>
         <div>
           <h1>A 级回测报告</h1>
-          <p>Keep Simple v2.0 · 商品期货加权指数 · A / B 级回测</p>
+          <p>Keep Simple v2.0 · 加权判方向 · 具体合约撮合</p>
         </div>
       </header>
 
@@ -454,7 +480,9 @@ export default function AGradeBacktestPage() {
             product: 'JM0',
             data_provider: 'tqsdk',
             date_range: [dayjs().startOf('year'), dayjs()],
-            cooling_enabled: false,
+            initial_cash: DEFAULT_INITIAL_CASH,
+            planned_lots: DEFAULT_FIXED_LOTS,
+            scale_in: false,
           }}>
           <div className="ag-config-heading">
             <h2>回测设置</h2>
@@ -464,20 +492,35 @@ export default function AGradeBacktestPage() {
           </div>
           <div className="ag-config-grid">
             <Form.Item name="product" label="加权品种" rules={[{ required: true, message: '请选择加权品种' }]}>
-              <Select showSearch optionFilterProp="label" options={futuresList.length ?
+              <Select showSearch optionFilterProp="label" onChange={() => form.setFieldValue('contract_month', undefined)} options={futuresList.length ?
                 futuresList.map((item) => ({ value: item.code, label: item.name })) :
                 QUICK_PRESETS.map((preset) => ({ value: preset.product, label: preset.label }))}/>
             </Form.Item>
             <Form.Item name="data_provider" label="行情源"><Select options={PROVIDERS}/></Form.Item>
+            <Form.Item name="contract_month" htmlFor={null} label={<ContractMonthLabel label="具体交易合约" />}
+              rules={[{ required: true, message: '请选择具体合约' }]}
+              extra={catalog.error && <span>{catalog.error}<Button type="link" onClick={catalog.retry}>重试</Button></span>}>
+              <Select aria-label="具体交易合约" showSearch optionFilterProp="label"
+                options={filterContractMonthOptions(catalog.options, only159Contracts)} loading={catalog.loading}
+                onChange={chooseContract} placeholder="选择历史合约" />
+            </Form.Item>
             <Form.Item className="ag-date-field" name="date_range" label="回测区间"
               rules={[{ required: true, message: '请选择回测区间' }]}><RangePicker allowClear={false}/></Form.Item>
-            <Form.Item name="cooling_enabled" label={<span id={coolingLabelId}>降温</span>} valuePropName="checked"
-              tooltip="跨交易日连亏 3 笔后 A 级降至 0.5x，出现一笔至少 +2R 的已平仓交易后恢复。点击运行回测应用设置。">
-              <CoolingToggle disabled={loading} aria-labelledby={coolingLabelId}/>
+            <Form.Item name="initial_cash" label="初始资金（元）" rules={[{ required: true }]}><InputNumber min={1} style={{ width: '100%' }}/></Form.Item>
+            <Form.Item name="planned_lots" label="满计划手数" rules={[{ required: true }]}><InputNumber min={1} max={100000} precision={0} style={{ width: '100%' }}/></Form.Item>
+            <Form.Item name="scale_in" label="A 级半仓先行" valuePropName="checked"
+              tooltip="A 级可先开半计划仓。只有回踩确认且移动止损后总账不亏时，才允许加一次仓。">
+              <Switch/>
             </Form.Item>
           </div>
+          <details>
+            <summary>宏观日历（可选）</summary>
+            <Form.Item name="macro_calendar" label="历史宏观日历 JSON" extra="时间使用北京时间。提供起止时间和覆盖区间内的事件。缺失覆盖时环境项记 0 分。">
+              <Input.TextArea rows={4} placeholder={'{"covered_from":"2026-08-01T00:00:00","covered_to":"2026-12-01T23:59:00","events":[{"time":"2026-09-01T22:00:00","title":"某宏观数据","importance":4,"known_at":"2026-08-20T09:00:00"}]}'} />
+            </Form.Item>
+          </details>
           <div className="ag-preset-row">
-            <span>快速回测</span>
+            <span>快速选品种</span>
             {QUICK_PRESETS.map((preset) => <Button key={preset.label} htmlType="button" size="small" disabled={loading} onClick={() => applyPreset(preset)}>
               {preset.label}
             </Button>)}
@@ -488,12 +531,11 @@ export default function AGradeBacktestPage() {
 
       {result ? <section className="ag-results" aria-label="回测结果" aria-busy={loading}>
         <div className="ag-results-heading">
-          <h2>回测结果 <b>{result.symbol}</b></h2>
+          <h2>回测结果 <b>{result.symbol}</b> <small>加权 {result.weighted_symbol}</small></h2>
           <div>
             {dates?.start_date && <span>{dates.start_date} ～ {dates.end_date}</span>}
-            <span>降温{coolingEnabled ? '开启' : '关闭'}</span>
-            <span>毛盈亏</span>
-            {coolingEnabled && <span>半仓 A 级 {result.cooling.half_weight_a} 笔</span>}
+            <span>模拟保证金率 10% · 未计手续费</span>
+            <span>C 级信号 {result.audit_counts?.C || 0} 根</span>
             {loading && <Tag color="processing">新一轮回测进行中</Tag>}
           </div>
         </div>
@@ -502,12 +544,13 @@ export default function AGradeBacktestPage() {
             <dt>{label}</dt><dd className={tone}>{value}</dd><small>{detail}</small>
           </div>)}
         </dl>
+        <DecisionAudit result={result} openTrade={openTradeAtEnd}/>
         <OpenTradeValuation trade={openTradeAtEnd}/>
         <div className="ag-workspace" ref={workspaceRef}>
           <Tabs activeKey={activeTab} onChange={setActiveTab} items={resultTabs}/>
         </div>
       </section> : <Card className="ag-empty-card">
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={loading ? '正在加载行情并计算信号…' : '选择品种和区间，运行后查看 K 线、收益和交易明细。'}/>
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={loading ? '正在加载双轨行情并计算信号…' : '选择品种、具体合约和区间，运行后查看审核与交易明细。'}/>
       </Card>}
     </div>
   );

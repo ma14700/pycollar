@@ -175,8 +175,15 @@ class ProfitCalculationTests(unittest.TestCase):
         self.assertAlmostEqual(m['sharpe_ratio'],returns.mean()/returns.std()*math.sqrt(252))
         self.assertAlmostEqual(m['max_drawdown'],10)
         self.assertAlmostEqual(equity_statistics(curve,100,'weekly')['sharpe_ratio'],returns.mean()/returns.std()*math.sqrt(52))
-        intraday=[{'date':'2025-01-01 09:00:00','value':95},{'date':'2025-01-01 15:00:00','value':100}]+curve[1:]
+        intraday=[{'date':'2025-01-01 09:00:00','value':95},{'date':'2025-01-01 15:00:00','value':100}]+[{**r, 'date':r['date'].replace('00:00:00','15:00:00')} for r in curve[1:]]
         self.assertAlmostEqual(equity_statistics(intraday,100,'5')['sharpe_ratio'],m['sharpe_ratio'])
+
+    def test_weekend_night_session_uses_the_next_observed_trading_day(self):
+        labels = ['2026-11-19 15:00', '2026-11-20 15:00', '2026-11-20 21:00',
+                  '2026-11-21 01:00', '2026-11-23 15:00']
+        curve = [dict(date=t, value=v) for t, v in zip(labels, [100,110,90,93,105])]
+        expected = equity_statistics([curve[0],curve[1],curve[-1]], 100, 'daily')
+        self.assertAlmostEqual(equity_statistics(curve,100,'60')['sharpe_ratio'], expected['sharpe_ratio'])
 
     def test_weekly_curve_preserves_actual_last_bar_inside_end_date(self):
         result=audit_run([100,100,100,105,110,110,110,110],{1:2,4:'close'},period='weekly',

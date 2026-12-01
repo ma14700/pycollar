@@ -12,6 +12,20 @@ from core.candle_compare import boundary, compare_market_candles, find_similar_c
 
 
 class SampleOverlapTests(unittest.TestCase):
+    def test_long_requested_window_keeps_early_matches_and_crosses(self):
+        from server.core.cross_probability import market_cross_probability, analyze_crosses
+        idx = pd.date_range('2026-08-03', periods=13_500, freq='min')
+        close = 1300 + np.rint(15 * np.sin(np.arange(len(idx)) / 23))
+        frame = pd.DataFrame(dict(Open=close, High=close+1, Low=close-1, Close=close), index=idx)
+        with patch('core.candle_compare.fetch_data', return_value=frame):
+            result = compare_market_candles('JM2701', '1', 'gm')
+        self.assertEqual(result['scanned_windows'], len(idx)-119)
+        with patch('server.core.cross_probability.fetch_data', return_value=frame):
+            result = market_cross_probability('JM2701','1','gm','main',['20/55'],observation_bars=1)
+        expected = analyze_crosses(frame,['20/55'],observation_bars=1)[0]['events']
+        self.assertEqual(result['groups'][0]['events'], expected)
+        self.assertIn(expected[0]['signal'], result['chart']['dates'])
+
     def test_adjacent_patterns_are_flagged_or_excluded_with_their_follow_through(self):
         closes = np.arange(65, dtype=float) + 100
         frame = pd.DataFrame({'Open':closes,'High':closes+1,'Low':closes-1,'Close':closes},

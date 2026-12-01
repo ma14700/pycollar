@@ -1,5 +1,6 @@
 import backtrader as bt
 import datetime
+from .constants import DEFAULT_FIXED_LOTS
 
 class BaseStrategy(bt.Strategy):
     """
@@ -20,7 +21,7 @@ class BaseStrategy(bt.Strategy):
         ('commission_per_lot', 0.0),
         ('slippage_rate', 0.0),
         ('size_mode', 'fixed'),
-        ('fixed_size', 1),
+        ('fixed_size', DEFAULT_FIXED_LOTS),
         ('use_trailing_stop', False),
     )
 

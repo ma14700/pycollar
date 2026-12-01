@@ -21,7 +21,7 @@ from core.errors import internal_error, unexpected_error
 from core.database import init_db, SimulationRecord, BacktestNote
 from core.backtest_notes import BacktestNotePayload, save_note, note_summary
 from core.data_loader import fetch_futures_data
-from core.constants import FUTURES_MULTIPLIERS, FUTURES_NAMES
+from core.constants import DEFAULT_FIXED_LOTS, DEFAULT_INITIAL_CASH, FUTURES_MULTIPLIERS, FUTURES_NAMES
 from core.tq_provider import provider_status, fetch_tq_quote, fetch_tq_contracts, tq_symbol
 from core.gm_provider import provider_status as gm_provider_status, fetch_gm_quote, fetch_gm_contracts
 from core.tdx_provider import provider_status as tdx_provider_status, fetch_tdx_quote, fetch_tdx_contracts
@@ -559,12 +559,29 @@ def a_grade_backtest(request: AGradeBacktestRequest):
         raise internal_error('A级单回测计算失败，请稍后重试') from None
 
 
+class KeepSimpleCalendarEvent(BaseModel):
+    time: datetime.datetime
+    title: str = Field(min_length=1, max_length=160)
+    importance: int = Field(default=4, ge=1, le=4)
+    known_at: datetime.datetime | None = None
+
+
+class KeepSimpleCalendar(BaseModel):
+    covered_from: datetime.datetime
+    covered_to: datetime.datetime
+    events: list[KeepSimpleCalendarEvent] = Field(max_length=5000)
+
+
 class KeepSimpleV2BacktestRequest(BaseModel):
     symbol: str = Field(min_length=2, max_length=24, pattern=r'^[A-Za-z]+(?:0|99)$')
+    contract_month: str = Field(pattern=r'^\d{2}(0[1-9]|1[0-2])$')
     start_date: datetime.date | None = None
     end_date: datetime.date | None = None
     data_provider: Literal['tqsdk', 'gm', 'tdx'] = 'tqsdk'
-    cooling_enabled: bool = False
+    initial_cash: float = Field(default=DEFAULT_INITIAL_CASH, gt=0, allow_inf_nan=False)
+    planned_lots: int = Field(default=DEFAULT_FIXED_LOTS, ge=1, le=100_000)
+    scale_in: bool = False
+    macro_calendar: KeepSimpleCalendar | None = None
 
 
 @app.post("/api/a-grade/keep-simple-v2")
@@ -573,6 +590,8 @@ def keep_simple_v2_backtest(request: KeepSimpleV2BacktestRequest):
         return run_keep_simple_v2_backtest(**request.model_dump())
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from None
+    except ConnectionError:
+        raise HTTPException(status_code=503, detail='行情连接失败，请稍后重试或切换行情源') from None
     except Exception:
         raise internal_error('Keep Simple v2.0 回测计算失败，请稍后重试') from None
 

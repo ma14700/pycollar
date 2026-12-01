@@ -1,3 +1,6 @@
+DEFAULT_INITIAL_CASH = 100_000
+DEFAULT_FIXED_LOTS = 2
+
 # 期货合约乘数表 (单位: 元/点 或 吨/手 等)
 # 根据各大交易所规则整理
 FUTURES_MULTIPLIERS = {

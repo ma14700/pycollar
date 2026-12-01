@@ -2,6 +2,7 @@ import random
 import json
 import math
 from . import strategy
+from .constants import DEFAULT_INITIAL_CASH
 from .engine import BacktestEngine
 from .parameters import filter_strategy_params
 
@@ -15,7 +16,7 @@ class StrategyOptimizer:
     def __init__(self, engine=None):
         self.engine = engine if engine is not None else BacktestEngine()
         
-    def optimize(self, symbol, period, initial_params, target_return=20.0, max_trials=10, start_date=None, end_date=None, strategy_name='TrendFollowingStrategy', data_source='main', data_provider='akshare', market_type='futures', initial_cash=1000000.0, contract_month=None, baseline_result=None, synthesize_60=False, seed=None, expected_dates=None):
+    def optimize(self, symbol, period, initial_params, target_return=20.0, max_trials=10, start_date=None, end_date=None, strategy_name='TrendFollowingStrategy', data_source='main', data_provider='akshare', market_type='futures', initial_cash=DEFAULT_INITIAL_CASH, contract_month=None, baseline_result=None, synthesize_60=False, seed=None, expected_dates=None):
         """
         简单的随机搜索优化器
         :param symbol: 交易品种

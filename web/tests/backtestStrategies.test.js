@@ -40,6 +40,14 @@ import { defaultStrategyParameters, configuredStrategyValues, buildStrategyParam
 import { createBacktestTask } from '../src/utils/backtestTask.js';
 import { buildBacktestSaveRequests } from '../src/utils/backtestSave.js';
 
+test('all strategy configurations default to two lots and preserve per-strategy edits', () => {
+    for (const { value: name } of strategyOptions) {
+        assert.equal(configuredStrategyValues(name, {}).fixed_size, 2, name);
+        assert.equal(buildStrategyParameters(name, {}).fixed_size, 2, name);
+        assert.equal(buildStrategyParameters(name, configuredStrategyValues(name, {}, { fixed_size: 4 })).fixed_size, 4, name);
+    }
+});
+
 test('ATR 3R strategy preserves independent defaults and exit switch', () => {
     const name = 'MA20MA55RR3Strategy';
     const defaults = defaultStrategyParameters(name);

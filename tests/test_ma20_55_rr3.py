@@ -42,7 +42,7 @@ def run_case(data=None, signals=None, entry=0, exit=0, **params):
     cerebro.broker.setcommission(commission=0.001)
     cerebro.adddata(bt.feeds.PandasData(dataname=candles() if data is None else data))
     cerebro.addstrategy(Controlled, **{'fast_period': 2, 'slow_period': 3, 'atr_period': 2,
-                                      'print_log': False, 'disable_auto_close': True, **params})
+                                      'fixed_size': 1, 'print_log': False, 'disable_auto_close': True, **params})
     return cerebro.run()[0]
 
 

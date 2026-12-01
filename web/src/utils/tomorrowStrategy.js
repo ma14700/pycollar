@@ -1,3 +1,4 @@
+import { DEFAULT_FIXED_LOTS } from './tradingDefaults.js';
 import { ma144ExitStrategyOptions } from './ma144ExitStrategies.js';
 import { analysisSymbols } from './contractAnalysis.js';
 import { normalizeContractMonths } from './contractBacktest.js';
@@ -6,22 +7,22 @@ export const tomorrowStrategyOptions = [
     {
         value: 'FusionS1BEStrategy',
         label: 'S1-BE · 融合守盈（先保本后减半·推荐）',
-        defaults: { fast_period: 20, slow_period: 55, macd_fast: 12, macd_slow: 26, macd_signal: 9, sl_mult: 1.25, be_r: 1.0, max_reentries: 1, fixed_size: 2 },
+        defaults: { fast_period: 20, slow_period: 55, macd_fast: 12, macd_slow: 26, macd_signal: 9, sl_mult: 1.25, be_r: 1.0, max_reentries: 1, fixed_size: DEFAULT_FIXED_LOTS },
     },
     {
         value: 'FusionS1Strategy',
         label: 'S1 · 融合守盈（破MA20直接减半）',
-        defaults: { fast_period: 20, slow_period: 55, macd_fast: 12, macd_slow: 26, macd_signal: 9, sl_mult: 1.25, be_r: 1.0, max_reentries: 1, fixed_size: 2 },
+        defaults: { fast_period: 20, slow_period: 55, macd_fast: 12, macd_slow: 26, macd_signal: 9, sl_mult: 1.25, be_r: 1.0, max_reentries: 1, fixed_size: DEFAULT_FIXED_LOTS },
     },
     {
         value: 'FusionS1WinStrategy',
         label: 'S1-Win · 融合守盈（浮盈再减半）',
-        defaults: { fast_period: 20, slow_period: 55, macd_fast: 12, macd_slow: 26, macd_signal: 9, sl_mult: 1.25, be_r: 1.0, max_reentries: 1, fixed_size: 2 },
+        defaults: { fast_period: 20, slow_period: 55, macd_fast: 12, macd_slow: 26, macd_signal: 9, sl_mult: 1.25, be_r: 1.0, max_reentries: 1, fixed_size: DEFAULT_FIXED_LOTS },
     },
     {
         value: 'FusionS2Strategy',
         label: 'S2 · 融合奔跑（不减半全拿反叉）',
-        defaults: { fast_period: 20, slow_period: 55, macd_fast: 12, macd_slow: 26, macd_signal: 9, sl_mult: 1.25, be_r: 1.0, max_reentries: 1, fixed_size: 2 },
+        defaults: { fast_period: 20, slow_period: 55, macd_fast: 12, macd_slow: 26, macd_signal: 9, sl_mult: 1.25, be_r: 1.0, max_reentries: 1, fixed_size: DEFAULT_FIXED_LOTS },
     },
     ...ma144ExitStrategyOptions,
     { value: 'MA55BreakoutStrategy', label: 'MA55突破（多空反手）', defaults: { ma_period: 55 } },

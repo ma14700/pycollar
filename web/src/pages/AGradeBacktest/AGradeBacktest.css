@@ -48,8 +48,6 @@
   margin-top: 12px;
 }
 .ag-config-grid .ant-picker { width: 100%; }
-.ag-native-switch { accent-color: var(--brand); margin: 0; cursor: pointer; }
-.ag-native-switch:focus-visible { outline: 3px solid var(--brand); outline-offset: 4px; }
 .ag-preset-row {
   display: flex;
   align-items: center;
@@ -172,6 +170,11 @@
 .ag-trade-checks ul { display: grid; gap: 5px; margin: 9px 0 0; padding-left: 0; list-style: none; }
 .ag-trade-checks li { display: grid; grid-template-columns: 13px 1fr auto; gap: 5px; align-items: baseline; font-size: 11px; }
 .ag-trade-checks li small { color: var(--text-muted); white-space: nowrap; }
+.ag-trade-checks .ag-audit-list li { grid-template-columns: minmax(0, 1fr) auto; }
+.ag-trade-checks .ag-scenario-list li { grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+.ag-trade-checks .ag-scenario-list small { white-space: normal; }
+.ag-decision { padding: 14px 16px; border: 1px solid var(--border-subtle); border-radius: 12px; }
+.ag-decision .ant-alert { margin: 8px 0; }
 .ag-check-pass { color: var(--down); }
 .ag-check-fail { color: var(--up); }
 .ag-result-pane { padding-top: 2px; }

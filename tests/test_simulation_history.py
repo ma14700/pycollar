@@ -33,6 +33,27 @@ class SimulationHistoryTests(unittest.TestCase):
                    'position':{'direction':1,'price':100,'size':2,'date':'2026-08-03 09:00:00','entryFee':10},
                    'orders':[{'date':'2026-08-03 09:00:00','action':'开多','price':100,'size':2,'fee':10,'pnl':None}]}
 
+    def test_v1_migration_backfills_existing_snapshots(self):
+        import json
+        from server.core.migrations import upgrade_database
+        from server.core.simulation_history import simulation_page
+        engine = create_engine('sqlite://')
+        self.addCleanup(engine.dispose)
+        with engine.begin() as connection:
+            connection.exec_driver_sql('CREATE TABLE backtest_records(id INTEGER, strategy_name TEXT, detail_data JSON)')
+            connection.exec_driver_sql('CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY)')
+            connection.exec_driver_sql('INSERT INTO schema_migrations VALUES (1)')
+            connection.exec_driver_sql('CREATE TABLE simulation_records(id TEXT, created_at TEXT, updated_at TEXT, payload JSON)')
+            original = json.dumps(self.data)
+            connection.exec_driver_sql('INSERT INTO simulation_records VALUES (?,?,?,?)',
+                                       (self.id,'2026-08-03','2026-08-03',original))
+        self.assertEqual(upgrade_database(engine), 2)
+        self.assertEqual(upgrade_database(engine), 2)
+        with sessionmaker(bind=engine)() as db:
+            row, = simulation_page(db)['items']
+            self.assertEqual((row['id'],row['unrealized'],row['order_count']), (self.id,200,1))
+            self.assertEqual(db.connection().exec_driver_sql('SELECT payload FROM simulation_records').scalar_one(), original)
+
     def test_saved_positions_and_completed_trade_statistics(self):
         put=main.put_simulation_record(self.id,main.SimulationSnapshot(**self.data),self.db)
         self.assertEqual(put['status'],'saved')

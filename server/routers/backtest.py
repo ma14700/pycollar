@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from core import strategy
 from core.backtest_market import warmup_start
 from core.batch_market import BatchMarketRegistry, market_key
+from core.constants import DEFAULT_INITIAL_CASH
 from core.contract_backtest import contract_scope
 from core.database import BacktestRecord
 from core.engine import BacktestEngine
@@ -36,7 +37,7 @@ class BacktestRequest(BaseModel):
     period: str
     market_type: str = "futures" # 市场类型：futures/stock
     strategy_params: Dict[str, Any]
-    initial_cash: float = 1000000.0 # 初始资金
+    initial_cash: float = DEFAULT_INITIAL_CASH
     auto_optimize: bool = False # 是否开启自动优化
     start_date: Optional[str] = None # 开始时间 (YYYY-MM-DD)
     end_date: Optional[str] = None   # 结束时间 (YYYY-MM-DD)

@@ -6,7 +6,7 @@ import ChartPanel from '../../components/ChartPanel';
 import DataProviderSelect from '../../components/DataProviderSelect';
 import DataSourceInfo from '../../components/DataSourceInfo';
 import PointExitInputs from '../../components/PointExitInputs';
-import { defaultAnalysisSymbols } from '../../utils/tradingDefaults';
+import { DEFAULT_FIXED_LOTS, defaultAnalysisSymbols } from '../../utils/tradingDefaults';
 import { getMA144ExitStrategy, ma144ExitStrategyOptions } from '../../utils/ma144ExitStrategies';
 import { tomorrowStrategyOptions, getTomorrowDetailRequest, buildScanDetailChart } from '../../utils/tomorrowStrategy';
 
@@ -80,7 +80,7 @@ const SymbolScan = () => {
         try {
             const { symbols, period, market_type, strategy_name, scan_window, data_provider, data_source, synthesize_60, ...params } = values;
             const strategy = tomorrowStrategyOptions.find(option => option.value === strategy_name);
-            const strategyParams = { fixed_size: 20, margin_rate: 0.12, ...strategy?.defaults };
+            const strategyParams = { fixed_size: DEFAULT_FIXED_LOTS, margin_rate: 0.12, ...strategy?.defaults };
             for (const key of [...Object.keys(strategy?.defaults || {}), 'entry_delay_bars', 'exit_delay_bars']) {
                 if (params[key] != null) strategyParams[key] = params[key];
             }

@@ -65,6 +65,7 @@ class SimulationRecord(Base):
     updated_at = Column(DateTime, nullable=False, default=datetime.datetime.utcnow, index=True)
     revision = Column(Integer, nullable=False)
     payload = Column(JSON, nullable=False)
+    summary = Column(JSON, nullable=False)
 
 
 class BacktestNote(Base):

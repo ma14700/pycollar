@@ -14,7 +14,7 @@ from pathlib import Path
 import pandas as pd
 
 from scripts.backtest_keep_simple_v2 import PRODUCTS as BASE_PRODUCTS, provider_inputs, write_csv
-from server.core.constants import get_multiplier
+from server.core.constants import DEFAULT_FIXED_LOTS, get_multiplier
 from server.core.keep_simple_fusion import FUSION_MODES, fusion_metrics, replay_fusion
 from server.core.keep_simple_v2 import prepare
 from server.core.tdx_provider import tdx_symbol
@@ -39,7 +39,7 @@ def run_backtest(
     provider: str = "tdx",
     modes: tuple[str, ...] = ("s1",),
     data_dir: Path | None = None,
-    entry_lots: int | None = None,
+    entry_lots: int | None = DEFAULT_FIXED_LOTS,
     by_year: bool = False,
 ) -> tuple[list[dict], list[dict], dict]:
     """执行多品种、多模式融合策略回测并返回明细、汇总与组合合计。"""
@@ -50,7 +50,7 @@ def run_backtest(
         for m in modes
     }
     if entry_lots is None and "s1-be" in modes:
-        entry_lots = 2
+        entry_lots = DEFAULT_FIXED_LOTS
 
     unique_products = list(dict.fromkeys(products))
     for product, daily, quarter in provider_inputs(data_dir, unique_products, provider, start, cutoff.normalize()):
@@ -124,8 +124,8 @@ def main() -> None:
     parser.add_argument("--provider", choices=("tdx", "tqsdk"), default="tdx")
     parser.add_argument("--mode", choices=(*FUSION_MODES, "both"), default="s1",
                         help="s1=融合守盈；s1-be=保本后减半；s2=融合奔跑；both=原版 S1 与 S2")
-    parser.add_argument("--lots", type=int,
-                        help="每次开仓的整数手数。S1 和 S1-BE 须为偶数，S1-BE 默认 2 手。")
+    parser.add_argument("--lots", type=int, default=DEFAULT_FIXED_LOTS,
+                        help="每次开仓的整数手数，默认 %(default)s 手。S1 和 S1-BE 须为偶数。")
     parser.add_argument("--by-year", action="store_true", help="追加逐年从空仓开始的回测结果")
     parser.add_argument("--data-dir", type=Path, help="离线回放本地 <PRODUCT>_daily.csv 与 _15m.csv")
     parser.add_argument("--output-dir", required=True, type=Path)
@@ -135,11 +135,11 @@ def main() -> None:
     cutoff = min(now, args.end.normalize() + pd.Timedelta(days=1, nanoseconds=-1))
     if start > cutoff:
         parser.error("开始日期必须不晚于数据截止时间")
-    if args.lots is not None and (args.lots < 1 or (args.mode != "s2" and args.lots % 2)):
+    if args.lots < 1 or (args.mode != "s2" and args.lots % 2):
         parser.error("开仓手数须为正整数，S1 须使用偶数手以精确减半")
 
     modes = ("s1", "s2") if args.mode == "both" else (args.mode,)
-    entry_lots = 2 if args.mode == "s1-be" and args.lots is None else args.lots
+    entry_lots = args.lots
     summary, all_trades, totals = run_backtest(
         start=start,
         cutoff=cutoff,

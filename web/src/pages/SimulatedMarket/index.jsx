@@ -23,6 +23,7 @@ import {SimulationEntryLedger, SimulationFillLedger} from './SimulationLedger';
 import {SimulationActionPopover, SimulationOrderControls, SimulationStopControls, SimulationTradeButtons} from './SimulationOrders';
 import './SimulatedMarket.css';
 
+const DEFAULT_ORDER_LOTS = 1;
 const qkText = new Intl.NumberFormat('zh-CN',{maximumFractionDigits:6}).format;
 
 export default function SimulatedMarketPage({active=true}) {
@@ -60,7 +61,7 @@ export default function SimulatedMarketPage({active=true}) {
     const [daily,setDaily]=useState(null), [dailyLoading,setDailyLoading]=useState(false), [dailyError,setDailyError]=useState('');
     const [weeklyReference,setWeeklyReference]=useState(null);
     const weeklyRequest=useRef(null);
-    const [playing,setPlaying]=useState(false), [lots,setLots]=useState(1), [speed,setSpeed]=useState(1500);
+    const [playing,setPlaying]=useState(false), [lots,setLots]=useState(DEFAULT_ORDER_LOTS), [speed,setSpeed]=useState(1500);
     const [stopDraft,setStopDraft]=useState(null);
     const [stopLotsDraft,setStopLotsDraft]=useState(null);
     const product=Form.useWatch('symbol',form), contract=Form.useWatch('contract_month',form), provider=Form.useWatch('data_provider',form), mode=Form.useWatch('data_source_mode',form)||'contract', controller=useRef(null);
@@ -141,7 +142,7 @@ export default function SimulatedMarketPage({active=true}) {
         setStopDraft(position?.stopPrice ?? null);
         setStopLotsDraft(position?.stopLots ?? null);
         if (!hasPosition) {
-            setLots(1);
+            setLots(DEFAULT_ORDER_LOTS);
             setQuickPanel(current=>current==='stop'?null:current);
         }
     },[hasPosition,position?.stopPrice,position?.stopLots]);
@@ -177,7 +178,7 @@ export default function SimulatedMarketPage({active=true}) {
     },[loadDaily,loadWeeklyReference]);
     const resetControls=useCallback(()=>{
         setPlaying(false);setQuickPanel(null);setReviewCursor(null);setNoteSnapshot(null);
-        setStopDraft(null);setStopLotsDraft(null);setLots(1);
+        setStopDraft(null);setStopLotsDraft(null);setLots(DEFAULT_ORDER_LOTS);
     },[]);
     useEffect(()=>{
         if (!active || previousRecord.current===explicitRecord) return;
@@ -385,7 +386,7 @@ export default function SimulatedMarketPage({active=true}) {
                     price:market.ohlc[current.cursor][1], multiplier:market.multiplier, marginRate:session.margin_rate,
                     fee:session.fee, date:market.dates[current.cursor], ...details,
                 });
-                if (!current.account.position || !next.position) setLots(1);
+                if (!current.account.position || !next.position) setLots(DEFAULT_ORDER_LOTS);
                 return {...current,account:next};
             });
         } catch(error) {

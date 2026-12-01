@@ -4,6 +4,7 @@ import RiskRewardInputs from '../../components/RiskRewardInputs';
 import PointExitInputs from '../../components/PointExitInputs';
 import { strategyOptions, isFixedMA144Strategy, isMA55144Strategy, isFusionStrategy, requiresEvenLots, fixedLotError, OPTIMIZABLE_STRATEGIES } from '../../utils/backtestStrategies';
 import { getMA144ExitStrategy } from '../../utils/ma144ExitStrategies';
+import { DEFAULT_FIXED_LOTS } from '../../utils/tradingDefaults';
 
 const { Option } = Select;
 
@@ -403,7 +404,7 @@ export default function StrategyConfigFields({
         <Form.Item
           name="fixed_size"
           label="固定手数 (手)"
-          initialValue={isFusion ? 2 : 20}
+          initialValue={DEFAULT_FIXED_LOTS}
           validateTrigger="onBlur"
           extra={evenLots ? '输入偶数手（至少 2 手），以便精确减半。' : undefined}
           rules={[
@@ -435,7 +436,7 @@ export default function StrategyConfigFields({
               const mode = getFieldValue('size_mode');
               if (mode === 'fixed') {
                 return (
-                  <Form.Item name="fixed_size" label="固定手数 (手)" initialValue={20}>
+                  <Form.Item name="fixed_size" label="固定手数 (手)" initialValue={DEFAULT_FIXED_LOTS}>
                     <Input type="number" />
                   </Form.Item>
                 );

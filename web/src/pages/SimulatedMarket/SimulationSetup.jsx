@@ -5,6 +5,7 @@ import dayjs from 'dayjs';
 import DataProviderSelect from '../../components/DataProviderSelect';
 import ContractMonthLabel from '../../components/ContractMonthLabel';
 import {filterContractMonthOptions} from '../../utils/contractBacktest';
+import { DEFAULT_INITIAL_CASH } from '../../utils/tradingDefaults';
 
 export default memo(function SimulationSetup({
     form,start,changeMode,changeContract,symbols,contracts,mode,only159Contracts,contractsLoading,
@@ -12,7 +13,7 @@ export default memo(function SimulationSetup({
 }) {
     return (
         <Card className="sim-card" title="模拟设置">
-            <Form form={form} layout="vertical" onFinish={start} initialValues={{data_provider:'tqsdk',data_source_mode:'contract',period:'60',start_date:dayjs().subtract(30,'day'),initial_cash:100000,margin_rate:10,fee:10,synthesize_60:false}}>
+            <Form form={form} layout="vertical" onFinish={start} initialValues={{data_provider:'tqsdk',data_source_mode:'contract',period:'60',start_date:dayjs().subtract(30,'day'),initial_cash:DEFAULT_INITIAL_CASH,margin_rate:10,fee:10,synthesize_60:false}}>
                 <Row gutter={[16,0]}>
                     <Col xs={24} md={12} xl={8}><DataProviderSelect form={form} contractOnly={!!contractRange}/></Col>
                     <Col xs={24} md={8} xl={4}><Form.Item name="symbol" label="交易品种" rules={[{required:true,message:'请选择品种'}]}><Select showSearch optionFilterProp="label" options={symbols.map(x=>({value:x.code,label:x.name}))}/></Form.Item></Col>

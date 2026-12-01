@@ -1,3 +1,6 @@
+export const DEFAULT_INITIAL_CASH = 100_000;
+export const DEFAULT_FIXED_LOTS = 2;
+
 export function defaultTradingSymbol(list, market = 'futures') {
     return (market === 'futures' && (list.find(item => item.code === 'JM0')
         || list.find(item => item.code === 'SH0'))) || list[0];

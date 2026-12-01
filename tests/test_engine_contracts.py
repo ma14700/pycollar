@@ -106,10 +106,10 @@ class MigrationTests(unittest.TestCase):
         with engine.begin() as connection:
             connection.execute(text('CREATE TABLE backtest_records (id INTEGER PRIMARY KEY, symbol TEXT)'))
             connection.execute(text("INSERT INTO backtest_records VALUES (1, 'JM0')"))
-        self.assertEqual(upgrade_database(engine), 1)
-        self.assertEqual(upgrade_database(engine), 1)
+        self.assertEqual(upgrade_database(engine), 2)
+        self.assertEqual(upgrade_database(engine), 2)
         with engine.connect() as connection:
-            self.assertEqual(schema_version(connection), 1)
+            self.assertEqual(schema_version(connection), 2)
             row = connection.execute(text('SELECT symbol, strategy_name, detail_data FROM backtest_records')).one()
             self.assertEqual(tuple(row), ('JM0', 'TrendFollowingStrategy', None))
         engine.dispose()

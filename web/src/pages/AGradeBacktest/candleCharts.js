@@ -86,10 +86,11 @@ function tradePoints(dates, trades, focused, palette) {
   const visible = new Set(dates);
   return trades.flatMap((trade) => {
     const long = trade.direction === 'LONG';
-    const exitTime = trade.exit_time?.replace(' (持仓中)', '');
+    const entryTime = dates[trade.entry_bar_index] ?? trade.entry_time;
+    const exitTime = dates[trade.exit_bar_index] ?? trade.exit_time?.replace(' (持仓中)', '');
     return [
       {
-        name: `#${trade.id}进场`, coord: [trade.entry_time, trade.entry_price], value: `#${trade.id} ${long ? '多' : '空'}`,
+        name: `#${trade.id}进场`, coord: [entryTime, trade.entry_price], value: `#${trade.id} ${long ? '多' : '空'}`,
         symbolSize: focused ? 40 : 17, itemStyle: { color: long ? palette.up : palette.down },
         label: { show: focused, fontSize: 10, color: '#fff', fontWeight: 600 },
       },
@@ -127,11 +128,12 @@ export function hourlyCandleOption(kline, trades, trade, palette) {
   const last = dates.length - 1;
   const start = trade ? Math.max(0, (trade.entry_bar_index ?? 0) - 24) : 0;
   const end = trade ? Math.min(last, (trade.exit_bar_index ?? trade.entry_bar_index ?? 0) + 28) : last;
-  const exitTime = trade?.exit_time?.replace(' (持仓中)', '');
-  const markArea = trade && dates.includes(trade.entry_time) && dates.includes(exitTime) ? {
+  const entryTime = dates[trade?.entry_bar_index] ?? trade?.entry_time;
+  const exitTime = dates[trade?.exit_bar_index] ?? trade?.exit_time?.replace(' (持仓中)', '');
+  const markArea = trade && dates.includes(entryTime) && dates.includes(exitTime) ? {
     silent: true,
     itemStyle: { color: trade.direction === 'LONG' ? 'rgba(239, 83, 80, 0.08)' : 'rgba(38, 166, 154, 0.08)' },
-    data: [[{ xAxis: trade.entry_time }, { xAxis: exitTime }]],
+    data: [[{ xAxis: entryTime }, { xAxis: exitTime }]],
   } : undefined;
   const panels = buildKlineIndicatorPanels({ dates, values, macd: { dif, dea, hist } });
   const series = [

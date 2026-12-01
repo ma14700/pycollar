@@ -35,16 +35,19 @@ function candleOption(chart, event, observationBars) {
     const dates = chart.dates;
     const first = dates.indexOf(event.signal || event.start), last = dates.indexOf(event.end);
     const start = Math.max(0, first - 40), end = Math.min(dates.length - 1, last + 20);
+    // Keep the full snapshot for pooled statistics, but render just the event and its surroundings.
+    const left = Math.max(0, start - 200), right = Math.min(dates.length, end + 201);
     const averages = candleAssistAverages(chart,event.pair);
+    const lines = averages.series.map(line => ({...line, data:line.data.slice(left,right)}));
     return { animation:false, legend:{data:['K线', ...averages.series.map(line=>line.name)],selected:averages.selected,top:0},
         tooltip:{trigger:'axis',axisPointer:{type:'cross'}}, grid:{left:65,right:35,top:48,bottom:75},
-        xAxis:{type:'category',data:dates,axisLabel:{hideOverlap:true}}, yAxis:{scale:true,splitLine:{lineStyle:{color:'#eef2f8'}}},
-        dataZoom:[{type:'inside',startValue:start,endValue:end},{type:'slider',startValue:start,endValue:end,bottom:10}],
-        series:[{name:'K线',type:'candlestick',data:chart.ohlc,itemStyle:{color:'#e85864',color0:'#2baa91',borderColor:'#e85864',borderColor0:'#2baa91'},
+        xAxis:{type:'category',data:dates.slice(left,right),axisLabel:{hideOverlap:true}}, yAxis:{scale:true,splitLine:{lineStyle:{color:'#eef2f8'}}},
+        dataZoom:[{type:'inside',startValue:start-left,endValue:end-left},{type:'slider',startValue:start-left,endValue:end-left,bottom:10}],
+        series:[{name:'K线',type:'candlestick',data:chart.ohlc.slice(left,right),itemStyle:{color:'#e85864',color0:'#2baa91',borderColor:'#e85864',borderColor0:'#2baa91'},
             markPoint:{symbolSize:42,data:[{name:directionText[event.direction],coord:[event.signal || event.start,event.signal_close ?? event.start_close],value:directionText[event.direction],itemStyle:{color:event.direction==='golden'?'#e85864':'#2baa91'}},
                 ...(event.signal && event.signal!==event.start ? [{name:'观察起点',coord:[event.start,event.start_close],value:'起点',itemStyle:{color:'#d69e2e'}}] : []),
                 {name:event.exit_reason === 'reverse' ? '反转平仓' : observationBars ? `第${observationBars}根收盘` : '反向交叉',coord:[event.end,event.end_close],value:'结束',itemStyle:{color:'#7185b5'}}]}},
-            ...averages.series] };
+            ...lines] };
 }
 
 export default function CandleAssistPage() {

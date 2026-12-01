@@ -15,7 +15,7 @@ import { useBacktest } from '../../context/BacktestContext';
 import DataProviderSelect from '../../components/DataProviderSelect';
 import { applyContractBacktest, normalizeContractMonths, buildBacktestTargets } from '../../utils/contractBacktest';
 import BacktestLoading from '../../components/BacktestLoading';
-import { defaultTradingSymbol } from '../../utils/tradingDefaults';
+import { DEFAULT_INITIAL_CASH, defaultTradingSymbol } from '../../utils/tradingDefaults';
 import { strategyParameterKeys, pickStrategyParameters, configuredStrategyValues, buildStrategyParameters, OPTIMIZABLE_STRATEGIES } from '../../utils/backtestStrategies';
 
 import StrategyConfigFields from './StrategyConfigFields';
@@ -123,7 +123,7 @@ const BacktestPage = () => {
         Object.assign(initialValues, restoreBacktestContracts(initialValues, marketType, defaultDateRange));
         form.setFieldsValue(initialValues);
     } else {
-        form.setFieldsValue({ market_type: 'futures', period: '60', initial_cash: 1000000 });
+        form.setFieldsValue({ market_type: 'futures', period: '60' });
     }
     const fetchData = async () => {
       try {
@@ -244,7 +244,7 @@ const BacktestPage = () => {
                   data_source: values.data_source || 'main', synthesize_60: values.synthesize_60 || false,
                   data_provider: values.data_provider || (values.market_type === 'stock' ? 'akshare' : 'tqsdk'),
                   strategy_name: name, strategy_params: { ...params, contract_multiplier: symbolObj?.multiplier || values.contract_multiplier || 1 },
-                  initial_cash: Number(values.initial_cash || 1000000), auto_optimize: OPTIMIZABLE_STRATEGIES.has(name) && autoOptimize,
+                  initial_cash: Number(values.initial_cash || DEFAULT_INITIAL_CASH), auto_optimize: OPTIMIZABLE_STRATEGIES.has(name) && autoOptimize,
               };
               if (target.contract_month) {
                   const endDate = values.contract_end_dates?.[target.contract_month];
@@ -295,7 +295,7 @@ const BacktestPage = () => {
                     }}
                     initialValues={{
                     market_type: 'futures',
-                    initial_cash: 1000000,
+                    initial_cash: DEFAULT_INITIAL_CASH,
                     period: '60',
                     date_range: defaultDateRange,
                     entry_delay_bars: 0,

@@ -203,22 +203,27 @@ def compare_market_candles(symbol, period='daily', data_provider='tqsdk', data_s
     window = contract_window(symbol[-4:]) if explicit_contract else None
     requested_start = boundary(window['start_date'] if window else parameters.get('search_start'))
     target_end = boundary(window['end_date'] if window else parameters.get('target_end'), end=True)
-    gm_options = {}
+    fetch_options = {}
     if data_provider in ('gm', 'tdx'):
         if requested_start is not None:
             warmup_days = DAILY_HISTORY_DAYS if period == 'daily' else 180
-            gm_options.update(start_date=(requested_start - pd.Timedelta(days=warmup_days)).strftime('%Y-%m-%d'),
+            fetch_options.update(start_date=(requested_start - pd.Timedelta(days=warmup_days)).strftime('%Y-%m-%d'),
                               required_start_date=requested_start.strftime('%Y-%m-%d'))
         if target_end is not None:
-            gm_options['end_date'] = target_end.strftime('%Y-%m-%d')
+            fetch_options['end_date'] = target_end.strftime('%Y-%m-%d')
+    if data_provider == 'tqsdk':
+        if target_end is not None:
+            fetch_options['end_date'] = target_end.strftime('%Y-%m-%d')
+        if window:
+            fetch_options['required_start_date'] = window['start_date']
     df = fetch_data(symbol, period=period, market_type='futures',
                     data_provider=data_provider, data_source=data_source,
                     **({'cache_contract': True} if explicit_contract else {}),
                     **({'synthesize_60': True} if synthesize_60 and period == '60' else {}),
-                    **(gm_options if data_provider in ('gm', 'tdx') else ({'required_start_date': window['start_date']} if window and synthesize_60 and period == '60' else {})))
+                    **fetch_options)
     if df is None or df.empty:
         raise ValueError('未获取到行情，请检查品种、网络或天勤配置')
-    df = df.sort_index().tail(10000).copy()
+    df = df.sort_index()
     if data_provider == 'akshare' and period == 'daily':
         now = pd.Timestamp.now(tz='Asia/Shanghai').tz_localize(None)
         df = df[df.index.normalize() + pd.Timedelta(hours=15, minutes=15) <= now]

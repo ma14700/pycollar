@@ -18,11 +18,12 @@ EPSILON = 1e-10
 TAKE_HALF_R = {"A": 3.0, "B": 2.0}
 
 
-def validate_market(frame: pd.DataFrame, label: str) -> pd.DataFrame:
+def validate_market(frame: pd.DataFrame, label: str, *, require_oi: bool = True) -> pd.DataFrame:
     frame = frame[MARKET_COLUMNS].apply(pd.to_numeric).sort_index()
     if frame.empty or frame.index.has_duplicates or frame.index.hasnans:
         raise ValueError(f"{label}有空行情、无效时间或重复时间")
-    if not np.isfinite(frame.to_numpy()).all() or (frame <= 0).any().any():
+    required = frame if require_oi else frame[MARKET_COLUMNS[:4]]
+    if not np.isfinite(required.to_numpy()).all() or (required <= 0).any().any():
         raise ValueError(f"{label}有无效价格或持仓量")
     if (frame.high < frame[["open", "close", "low"]].max(axis=1)).any() or (
         frame.low > frame[["open", "close", "high"]].min(axis=1)

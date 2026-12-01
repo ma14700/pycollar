@@ -216,7 +216,7 @@ class TomorrowStrategyTests(unittest.TestCase):
     def test_latest_bar_signal_is_pending_and_not_marked_as_filled(self):
         frame = price_frame([100] * 25 + [110] * 8 + [90] * 12 + [120])
         detail = self.detail(frame, params={'fast_period': 2, 'slow_period': 5})
-        self.assertEqual(detail['position_state']['size'], -1)
+        self.assertEqual(detail['position_state']['size'], -2)
         self.assertEqual(len(detail['pending_orders']), 1)
         self.assertEqual(detail['pending_orders'][0]['type'], 'buy')
         self.assertNotEqual(detail['trades'][-1]['date'], detail['kline_data']['dates'][-1])

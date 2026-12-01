@@ -9,7 +9,7 @@ from . import strategy
 from .parameters import execution_options, filter_strategy_params
 from .strategy_logging import make_logging_strategy
 from .result_window import result_window, timestamp
-from .constants import FUTURES_MULTIPLIERS, get_multiplier
+from .constants import DEFAULT_INITIAL_CASH, FUTURES_MULTIPLIERS, get_multiplier
 from .contract_backtest import contract_scope
 from .execution_delay import SignalDelayBroker, execution_delay_params
 from .symbol_scan import ScanBroker
@@ -83,7 +83,7 @@ class BacktestEngine:
     def _filter_params(self, StrategyClass, params):
         return filter_strategy_params(StrategyClass, params)
 
-    def run(self, symbol, period, strategy_params, initial_cash=1000000.0, start_date=None, end_date=None, strategy_name='TrendFollowingStrategy', market_type='futures', data_source='main', data_provider='akshare', as_of=None, history_start=None, contract_month=None, daily_history_start=None, synthesize_60=False, scan_window=None, max_history_bars=None, contract_end_date=None, *, position_only=False):
+    def run(self, symbol, period, strategy_params, initial_cash=DEFAULT_INITIAL_CASH, start_date=None, end_date=None, strategy_name='TrendFollowingStrategy', market_type='futures', data_source='main', data_provider='akshare', as_of=None, history_start=None, contract_month=None, daily_history_start=None, synthesize_60=False, scan_window=None, max_history_bars=None, contract_end_date=None, *, position_only=False):
         strategy_params = strategy_params.copy()
         contract_info = None
         try:
@@ -321,7 +321,7 @@ class BacktestEngine:
 
         kline_data = build_kline_payload(df_raw, df_kline, strat, strategy_name, strategy_params, final_logs)
 
-        equity_stats = equity_statistics(final_equity_curve, initial_cash, period)
+        equity_stats = equity_statistics(final_equity_curve, initial_cash, period, market_type)
         raw_result = {
             "risk_reward_trades": getattr(strat, 'risk_reward_trades', []),
             "status": "success",

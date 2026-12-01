@@ -7,7 +7,7 @@ import DataProviderSelect from '../../components/DataProviderSelect';
 import DataSourceInfo from '../../components/DataSourceInfo';
 import ContractMonthSelect from '../../components/ContractMonthSelect';
 import PointExitInputs from '../../components/PointExitInputs';
-import { defaultAnalysisSymbols } from '../../utils/tradingDefaults';
+import { DEFAULT_FIXED_LOTS, defaultAnalysisSymbols } from '../../utils/tradingDefaults';
 import { fixedLotError, requiresEvenLots } from '../../utils/backtestStrategies';
 import { tomorrowStrategyOptions, strategyParameterKeys, buildTomorrowAnalysisRequest, getTomorrowDetailRequest, buildTomorrowDetailChart } from '../../utils/tomorrowStrategy';
 
@@ -53,7 +53,7 @@ const TomorrowStrategy = () => {
                     fast_period: 10,
                     slow_period: 30,
                     use_expma: false,
-                    fixed_size: 20,
+                    fixed_size: DEFAULT_FIXED_LOTS,
                     margin_rate: 0.12
                 });
             } catch (err) {
@@ -242,7 +242,7 @@ const TomorrowStrategy = () => {
                                     const defaults = tomorrowStrategyOptions.find(option => option.value === val).defaults;
                                     form.setFieldsValue({
                                         ...Object.fromEntries(strategyParameterKeys.map(key => [key, undefined])),
-                                        fixed_size: 20, ...defaults,
+                                        fixed_size: DEFAULT_FIXED_LOTS, ...defaults,
                                         ...(val === 'FusionS1BEStrategy' ? { period: '60' } : {}),
                                     });
                                 }} />
@@ -284,7 +284,7 @@ const TomorrowStrategy = () => {
                                 <Form.Item name="atr_period" label="ATR周期" preserve={false} rules={[{ required: true }]}><InputNumber min={1} precision={0} style={{ width: '100%' }} /></Form.Item>
                                 <Form.Item name="atr_multiplier" label="止损ATR倍数" preserve={false} rules={[{ required: true }]}><InputNumber min={0.1} style={{ width: '100%' }} /></Form.Item>
                             </>}
-                            <Form.Item name="fixed_size" label="固定手数" initialValue={20} validateTrigger="onBlur"
+                            <Form.Item name="fixed_size" label="固定手数" initialValue={DEFAULT_FIXED_LOTS} validateTrigger="onBlur"
                                 extra={requiresEvenLots(strategyType) ? '输入偶数手（至少 2 手），以便精确减半。' : undefined}
                                 rules={[{ required: true }, { validator: (_, value) => {
                                     const error = fixedLotError(strategyType, value);

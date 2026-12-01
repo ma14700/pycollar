@@ -1,13 +1,15 @@
 """Broker accounting and statistics used by real backtests (amounts in yuan)."""
 import math
 
+from .bar_clock import trading_days
+
 import backtrader as bt
 import numpy as np
 import pandas as pd
 
 
 COMMISSION_RATE = 0.0001  # Unified model: 0.01% of traded notional per side.
-METRICS_VERSION = 3
+METRICS_VERSION = 4
 
 
 class AccountEquity(bt.Analyzer):
@@ -101,7 +103,7 @@ def closed_trade_stats(trade, multiplier, margin_rate=1.0):
     }
 
 
-def equity_statistics(equity_curve, initial_cash, period):
+def equity_statistics(equity_curve, initial_cash, period, market_type='futures'):
     """Close-to-close drawdown and annualized Sharpe within the requested window."""
     if not equity_curve:
         return {'sharpe_ratio': None, 'max_drawdown': 0.0}
@@ -110,7 +112,12 @@ def equity_statistics(equity_curve, initial_cash, period):
     drawdown = (peaks - values) / peaks * 100
     series = pd.Series(values, index=pd.to_datetime([item['date'] for item in equity_curve]))
     # Intraday bars must not each be treated as a daily observation.
-    observations = series.groupby(series.index.date).last().to_numpy() if period != 'weekly' else values
+    observations = values
+    if period not in ('weekly', 'daily'):
+        labels = series.index
+        day_sessions = labels[(labels.hour >= 9) & (labels.hour < 16)]
+        dates = trading_days(labels, day_sessions, market_type)
+        observations = series.groupby(dates).last().to_numpy()
     bases = np.r_[initial_cash, observations[:-1]]
     sharpe = None
     if len(observations) >= 2 and np.all(bases > 0):

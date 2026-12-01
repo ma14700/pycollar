@@ -75,7 +75,7 @@ def analyze_crosses(df, pairs, start=None, end=None, observation_bars=None, obse
             if (start is not None and df.index[i] < start) or (end is not None and df.index[i] > end):
                 continue
             begin = i + observation_delay
-            opposite = next((position for position, kind in crosses[index + 1:] if kind != direction), None)
+            opposite = crosses[index + 1][0] if index + 1 < len(crosses) else None
             opposite = opposite if opposite is not None and (end is None or df.index[opposite] <= end) else None
             signal_info = {'direction': direction, 'signal': str(df.index[i]),
                            'next_opposite': str(df.index[opposite]) if opposite is not None else None}
@@ -180,22 +180,27 @@ def market_cross_probability(symbol, period, data_provider, data_source, pairs, 
         start, end = window['start_date'], window['end_date']
     if data_provider == 'akshare' and ((period != 'daily' and not (period == '60' and synthesize_60)) or data_source != 'main'):
         raise ValueError('原有来源仅支持主力连续日线')
-    gm_options = {}
+    fetch_options = {}
     if data_provider in ('gm', 'tdx'):
         if start:
             requested_start = boundary(start)
             warmup_days = DAILY_HISTORY_DAYS if period == 'daily' else 180
-            gm_options.update(start_date=(requested_start - pd.Timedelta(days=warmup_days)).strftime('%Y-%m-%d'),
+            fetch_options.update(start_date=(requested_start - pd.Timedelta(days=warmup_days)).strftime('%Y-%m-%d'),
                               required_start_date=requested_start.strftime('%Y-%m-%d'))
         if end:
-            gm_options['end_date'] = boundary(end, end=True).strftime('%Y-%m-%d')
+            fetch_options['end_date'] = boundary(end, end=True).strftime('%Y-%m-%d')
+    if data_provider == 'tqsdk':
+        if end:
+            fetch_options['end_date'] = boundary(end, end=True).strftime('%Y-%m-%d')
+        if start and (contract or synthesize_60):
+            fetch_options['required_start_date'] = start
     df = fetch_data(symbol, period=period, market_type='futures', data_provider=data_provider,
                     data_source=data_source, **({'cache_contract': True} if contract else {}),
                     **({'synthesize_60': True} if synthesize_60 and period == '60' else {}),
-                    **(gm_options if data_provider in ('gm', 'tdx') else ({'required_start_date': start} if start and synthesize_60 and period == '60' else {})))
+                    **fetch_options)
     if df is None or df.empty:
         raise ValueError('未获取到行情，请检查品种、网络或天勤配置')
-    df = _normalized_frame(df).tail(10000).copy()
+    df = _normalized_frame(df)
     if data_provider == 'akshare' and period == 'daily':
         now = pd.Timestamp.now(tz='Asia/Shanghai').tz_localize(None)
         df = df[df.index.normalize() + pd.Timedelta(hours=15, minutes=15) <= now]

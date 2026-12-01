@@ -1,3 +1,4 @@
+import { DEFAULT_FIXED_LOTS } from './tradingDefaults.js';
 import { getMA144ExitStrategy } from './ma144ExitStrategies.js';
 import { tomorrowStrategyOptions } from './tomorrowStrategy.js';
 import { strategyNameMap } from '../constants/index.js';
@@ -34,7 +35,7 @@ export function defaultStrategyParameters(name) {
 }
 export function configuredStrategyValues(name, commonValues, strategyValues) {
     const defaults = defaultStrategyParameters(name);
-    return { ...commonValues, fixed_size: 20, ...defaults, ...strategyValues };
+    return { ...commonValues, fixed_size: DEFAULT_FIXED_LOTS, ...defaults, ...strategyValues };
 }
 export function buildStrategyParameters(strategyType, values) {
     const isMA144SignalStrategy = isFixedMA144Strategy(strategyType);
@@ -48,7 +49,7 @@ export function buildStrategyParameters(strategyType, values) {
 
       // Strategy params construction logic
       if (isFusionStrategy(strategyType)) {
-        const lotError = fixedLotError(strategyType, values.fixed_size ?? 2);
+        const lotError = fixedLotError(strategyType, values.fixed_size ?? DEFAULT_FIXED_LOTS);
         if (lotError) throw new Error(lotError);
         params = {
             fast_period: Number(values.fast_period ?? 20),
@@ -60,7 +61,7 @@ export function buildStrategyParameters(strategyType, values) {
             be_r: Number(values.be_r ?? 1),
             max_reentries: Number(values.max_reentries ?? 1),
             size_mode: 'fixed',
-            fixed_size: Number(values.fixed_size ?? 2),
+            fixed_size: Number(values.fixed_size ?? DEFAULT_FIXED_LOTS),
             margin_rate: marginRate,
             contract_multiplier: contractMultiplier,
         };
@@ -74,7 +75,7 @@ export function buildStrategyParameters(strategyType, values) {
             throw new Error('止损和保本倍数须大于 0，补票次数须为非负整数');
         }
       } else if (strategyType === 'MA20MA60DailyMACDStrategy') {
-        params = {fast_period:20, slow_period:60, size_mode:'fixed', fixed_size:Number(values.fixed_size || 20),
+        params = {fast_period:20, slow_period:60, size_mode:'fixed', fixed_size:Number(values.fixed_size || DEFAULT_FIXED_LOTS),
             contract_multiplier:contractMultiplier, margin_rate:marginRate};
       } else if (strategyType === 'TrendFollowingStrategy') {
         params = {
@@ -88,7 +89,7 @@ export function buildStrategyParameters(strategyType, values) {
           contract_multiplier: contractMultiplier,
           use_expma: false,
           size_mode: values.size_mode || 'fixed',
-          fixed_size: values.fixed_size ? parseInt(values.fixed_size) : 20
+          fixed_size: values.fixed_size ? parseInt(values.fixed_size) : DEFAULT_FIXED_LOTS
         };
       } else if (isMA144SignalStrategy) {
         params = {
@@ -96,7 +97,7 @@ export function buildStrategyParameters(strategyType, values) {
           slow_period: 144,
           exit_period: ma144ExitPeriod,
           size_mode: 'fixed',
-          fixed_size: Number(values.fixed_size || 20),
+          fixed_size: Number(values.fixed_size || DEFAULT_FIXED_LOTS),
           margin_rate: marginRate,
           contract_multiplier: contractMultiplier,
         };
@@ -112,7 +113,7 @@ export function buildStrategyParameters(strategyType, values) {
           equity_percent: equityPercent,
           margin_rate: marginRate,
           size_mode: values.size_mode || 'fixed',
-          fixed_size: values.fixed_size ? parseInt(values.fixed_size) : 20,
+          fixed_size: values.fixed_size ? parseInt(values.fixed_size) : DEFAULT_FIXED_LOTS,
           contract_multiplier: contractMultiplier,
           use_trailing_stop: false
         };
@@ -125,7 +126,7 @@ export function buildStrategyParameters(strategyType, values) {
             equity_percent: equityPercent,
             margin_rate: marginRate,
             size_mode: values.size_mode || 'fixed',
-            fixed_size: values.fixed_size ? parseInt(values.fixed_size) : 20,
+            fixed_size: values.fixed_size ? parseInt(values.fixed_size) : DEFAULT_FIXED_LOTS,
             contract_multiplier: contractMultiplier,
             weak_threshold: 7.0
         };
@@ -139,7 +140,7 @@ export function buildStrategyParameters(strategyType, values) {
             equity_percent: equityPercent,
             margin_rate: marginRate,
             size_mode: values.size_mode || 'fixed',
-            fixed_size: values.fixed_size ? parseInt(values.fixed_size) : 20,
+            fixed_size: values.fixed_size ? parseInt(values.fixed_size) : DEFAULT_FIXED_LOTS,
             contract_multiplier: contractMultiplier
         };
       } else if (strategyType === 'MA20MA55PartialTakeProfitStrategy') {
@@ -152,7 +153,7 @@ export function buildStrategyParameters(strategyType, values) {
             equity_percent: equityPercent,
             margin_rate: marginRate,
             size_mode: values.size_mode || 'fixed',
-            fixed_size: values.fixed_size ? parseInt(values.fixed_size) : 20,
+            fixed_size: values.fixed_size ? parseInt(values.fixed_size) : DEFAULT_FIXED_LOTS,
             contract_multiplier: contractMultiplier,
             take_profit_points: values.take_profit_points ? parseFloat(values.take_profit_points) : 0
         };
@@ -166,7 +167,7 @@ export function buildStrategyParameters(strategyType, values) {
             equity_percent: equityPercent,
             margin_rate: marginRate,
             size_mode: values.size_mode || 'fixed',
-            fixed_size: values.fixed_size ? parseInt(values.fixed_size) : 20,
+            fixed_size: values.fixed_size ? parseInt(values.fixed_size) : DEFAULT_FIXED_LOTS,
             contract_multiplier: contractMultiplier
         };
       } else if (strategyType === 'DKXPartialTakeProfitStrategy') {
@@ -179,7 +180,7 @@ export function buildStrategyParameters(strategyType, values) {
             equity_percent: equityPercent,
             margin_rate: marginRate,
             size_mode: values.size_mode || 'fixed',
-            fixed_size: values.fixed_size ? parseInt(values.fixed_size) : 20,
+            fixed_size: values.fixed_size ? parseInt(values.fixed_size) : DEFAULT_FIXED_LOTS,
             contract_multiplier: contractMultiplier,
             take_profit_points: values.take_profit_points ? parseFloat(values.take_profit_points) : 0
         };
@@ -195,7 +196,7 @@ export function buildStrategyParameters(strategyType, values) {
             equity_percent: equityPercent,
             margin_rate: marginRate,
             size_mode: values.size_mode || 'fixed',
-            fixed_size: values.fixed_size ? parseInt(values.fixed_size) : 20,
+            fixed_size: values.fixed_size ? parseInt(values.fixed_size) : DEFAULT_FIXED_LOTS,
             contract_multiplier: contractMultiplier
         };
       } else if (strategyType === 'DualMAFixedTPSLStrategy') {
@@ -208,7 +209,7 @@ export function buildStrategyParameters(strategyType, values) {
             tp_mode: values.tp_mode || 'points',
             tp_value: values.tp_value ? parseFloat(values.tp_value) : 100.0,
             size_mode: values.size_mode || 'fixed',
-            fixed_size: values.fixed_size ? parseInt(values.fixed_size) : 20,
+            fixed_size: values.fixed_size ? parseInt(values.fixed_size) : DEFAULT_FIXED_LOTS,
             contract_multiplier: contractMultiplier
         };
       } else if (strategyType === 'MA20MA55RiskRewardStrategy' || strategyType === 'MA20MA55RR3Strategy') {
@@ -222,7 +223,7 @@ export function buildStrategyParameters(strategyType, values) {
             equity_percent: equityPercent,
             margin_rate: marginRate,
             size_mode: values.size_mode || 'fixed',
-            fixed_size: values.fixed_size ? parseInt(values.fixed_size) : 20,
+            fixed_size: values.fixed_size ? parseInt(values.fixed_size) : DEFAULT_FIXED_LOTS,
             contract_multiplier: contractMultiplier
         };
       } else if (strategyType === 'MA5MA20CrossoverStrategy') {
@@ -233,7 +234,7 @@ export function buildStrategyParameters(strategyType, values) {
             equity_percent: equityPercent,
             margin_rate: marginRate,
             size_mode: values.size_mode || 'fixed',
-            fixed_size: values.fixed_size ? parseInt(values.fixed_size) : 20,
+            fixed_size: values.fixed_size ? parseInt(values.fixed_size) : DEFAULT_FIXED_LOTS,
             contract_multiplier: contractMultiplier
         };
       } else if (strategyType === 'MA5MA55CrossoverStrategy') {
@@ -245,7 +246,7 @@ export function buildStrategyParameters(strategyType, values) {
             equity_percent: equityPercent,
             margin_rate: marginRate,
             size_mode: values.size_mode || 'fixed',
-            fixed_size: values.fixed_size ? parseInt(values.fixed_size) : 20,
+            fixed_size: values.fixed_size ? parseInt(values.fixed_size) : DEFAULT_FIXED_LOTS,
             contract_multiplier: contractMultiplier
         };
       }
@@ -261,7 +262,7 @@ export function buildStrategyParameters(strategyType, values) {
       if (strategyType === 'MA20MA55RR3Strategy') {
           params.size_mode = 'fixed';
           params.exit_on_opposite_cross = values.exit_on_opposite_cross ?? false;
-          for (const [key, fallback] of [['fast_period',20],['slow_period',55],['atr_period',14],['fixed_size',20],['atr_multiplier',2],['risk_reward_ratio',3]]) {
+          for (const [key, fallback] of [['fast_period',20],['slow_period',55],['atr_period',14],['fixed_size',DEFAULT_FIXED_LOTS],['atr_multiplier',2],['risk_reward_ratio',3]]) {
               params[key] = Number(values[key] ?? fallback);
               if (!Number.isFinite(params[key]) || params[key] <= 0 ||
                   (['fast_period','slow_period','atr_period','fixed_size'].includes(key) && !Number.isInteger(params[key]))) {
