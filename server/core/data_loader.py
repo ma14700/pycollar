@@ -172,6 +172,16 @@ def fetch_data(symbol, period='5', market_type='futures', start_date=None, end_d
             return frame
         return fetch_gm_data(symbol, period, start_date, end_date, data_source, required_start_date,
                              **({'market_type': market_type} if market_type != 'futures' else {}))
+    if data_provider == 'tdx':
+        if market_type != 'futures':
+            raise ValueError('通达信直连在本平台当前仅支持期货，请切换原有来源获取股票数据')
+        from .tdx_provider import fetch_tdx_data
+        extra = {'data_length': data_length} if data_length is not None else {}
+        if use_cache:
+            return fetch_tdx_data(symbol, period, start_date, end_date, data_source,
+                                  cache_contract=True, required_start_date=required_start_date, **extra)
+        return fetch_tdx_data(symbol, period, start_date, end_date, data_source,
+                              required_start_date=required_start_date, **extra)
     if data_provider != 'akshare':
         raise ValueError('不支持的行情供应商')
     if market_type == 'stock':
@@ -232,8 +242,9 @@ def fetch_futures_data(symbol='LH0', period='5', start_date=None, end_date=None,
         return weekly
     try:
         daily = period == 'daily'
+        minute_fn = getattr(ak, 'futures_zh_min_sina', None) or getattr(ak, 'futures_zh_minute_sina')
         frame = (ak.futures_zh_daily_sina(symbol=symbol) if daily
-                 else ak.futures_zh_minute_sina(symbol=symbol, period=period))
+                 else minute_fn(symbol=symbol, period=period))
         if frame is None or frame.empty:
             raise ValueError('没有返回行情')
         frame = frame.copy()

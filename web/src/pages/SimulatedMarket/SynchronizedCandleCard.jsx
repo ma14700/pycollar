@@ -22,7 +22,7 @@ export default memo(function SynchronizedCandleCard({data,period='daily',sourceM
     const retryLabel=weekly?'重新加载加权行情':'重新加载日线';
     const progress=weekly ? (data?.tradingDays ? `进行中 · 已计入 ${data.tradingDays} 个交易日` : '本周暂无已完成行情')
         : `已计入 ${data?.currentBars} 根${sourceMinutes}分钟线`;
-    const note=weekly ? `使用${referenceProvider==='gm'?'掘金':'天勤'}加权行情，随回放更新。`
+    const note=weekly ? `使用${{gm:'掘金',tdx:'通达信',tqsdk:'天勤'}[referenceProvider] || '天勤'}加权行情，随回放更新。`
         : daily ? `当日日线由已回放的${sourceMinutes}分钟线合成，夜盘归入对应交易日。`
         : '由已回放的5分钟线按交易时段合成。';
     return <Card className={`sim-card sim-sync-chart sim-${period}`} title={`同步${periodLabel}`} extra={<Tag color="blue">{badge}</Tag>}>

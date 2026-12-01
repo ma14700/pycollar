@@ -14,7 +14,7 @@ CONTRACT_DAILY_WARMUP_DAYS = 730
 
 
 def _replay_scope(symbol, start_date, data_provider, data_source):
-    if data_provider not in ('tqsdk', 'akshare', 'gm'):
+    if data_provider not in ('tqsdk', 'akshare', 'gm', 'tdx'):
         raise ValueError('不支持的行情供应商')
     if data_source not in ('main', 'weighted'):
         raise ValueError('不支持的合约口径')
@@ -64,7 +64,7 @@ def load_replay_market(symbol, start_date=None, synthesize_60=False, data_provid
     start, window = _replay_scope(symbol, start_date, data_provider, data_source)
     # GM's default rolling window is relative to today; request pre-start data
     # explicitly so historical replays retain the same indicator warmup.
-    fetch_start = (start - pd.Timedelta(days=120)).strftime('%Y-%m-%d') if data_provider == 'gm' else None
+    fetch_start = (start - pd.Timedelta(days=120)).strftime('%Y-%m-%d') if data_provider in ('gm', 'tdx') else None
     end_date = window['end_date'] if window else None
     if data_provider == 'akshare' and not synthesize_60 and not window:
         # Strict mode prevents a failed minute request silently becoming daily data.
@@ -119,7 +119,7 @@ def load_replay_market(symbol, start_date=None, synthesize_60=False, data_provid
             **({'hour_slots': _replay_hour_slots(df.index, symbol, data_provider)} if period == '5' else {}),
             'ma20':numbers(ma20), 'ma55':numbers(ma55), 'ma144':numbers(ma144),
             'dif':numbers(dif), 'dea':numbers(dea), 'macd':numbers(macd),
-            'data_info':{**info, 'symbol':symbol, 'provider':data_provider, 'data_source':data_source, 'provider_name':info.get('provider_name') or {'tqsdk':'天勤 TqSdk 免费版','gm':'掘金量化','akshare':'新浪财经'}[data_provider], 'period':period, 'start':str(df.index.min()), 'end':str(df.index.max()), 'bars':len(df)}}
+            'data_info':{**info, 'symbol':symbol, 'provider':data_provider, 'data_source':data_source, 'provider_name':info.get('provider_name') or {'tqsdk':'天勤 TqSdk 免费版','gm':'掘金量化','tdx':'通达信直连','akshare':'新浪财经'}[data_provider], 'period':period, 'start':str(df.index.min()), 'end':str(df.index.max()), 'bars':len(df)}}
 
 
 def load_replay_daily(symbol, start_date=None, data_provider='tqsdk', data_source='main'):
@@ -127,7 +127,7 @@ def load_replay_daily(symbol, start_date=None, data_provider='tqsdk', data_sourc
     start, window = _replay_scope(symbol, start_date, data_provider, data_source)
     end_date = window['end_date'] if window else None
     fetch_start = None
-    if data_provider == 'gm':
+    if data_provider in ('gm', 'tdx'):
         warmup_days = DAILY_HISTORY_DAYS
         if data_source == 'weighted':
             warmup_days = 7 * WEIGHTED_REPLAY_HISTORY_WEEKS

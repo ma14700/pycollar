@@ -49,15 +49,36 @@ class SignalDelayBroker(bt.brokers.BackBroker):
         if len(order.data) < order.info.get('execution_bar', 0):
             return
         super()._try_exec_market(order, popen, phigh, plow)
+        children = []
         if order.status == order.Completed and order.info.get('rr_entry'):
             # Install protection before this bar's range is processed, using
             # the actual fill and the ATR frozen on the signal bar.
             children = order.owner.install_rr_protection(order)
-            for child in reversed(children):
-                self.pending.remove(child)
-                self.pending.appendleft(child)
+        elif order.info.get('fusion_exit') and order.executed.size:
+            children = order.owner.sync_fusion_exit(order)
+        for child in reversed(children):
+            self.pending.remove(child)
+            self.pending.appendleft(child)
+
+    def _try_exec_stop(self, order, popen, phigh, plow, pcreated, pclose):
+        fusion_stop = order.info.get('fusion_stop')
+        if fusion_stop and order.owner.intrabar_breakeven:
+            protection = order.owner.evaluate_intrabar_protection(order)
+            if protection.stop_time is None:
+                return
+            price = protection.stop if protection.gap_open is None else protection.gap_open
+            slip = protection.gap_open is None or self.p.slip_open
+            price = self._slip_up(phigh, price, doslip=slip) if order.isbuy() else self._slip_down(plow, price, doslip=slip)
+            order.addinfo(fusion_bar_start=order.data.datetime.datetime(0))
+            self._execute(order, ago=0, price=price, dtcoc=bt.date2num(protection.stop_time.to_pydatetime()))
+        else:
+            super()._try_exec_stop(order, popen, phigh, plow, pcreated, pclose)
+        if fusion_stop and order.status == order.Completed:
+            order.owner.cancel_fusion_signals()
 
     def next(self):
+        if self.p.checksubmit and any(order.info.get('fusion_exit') for order in self.submitted):
+            self.check_submitted()
         for order in list(self.pending):
             if (order.alive() and order.exectype == bt.Order.Market
                     and order.info.get('rr_reason')

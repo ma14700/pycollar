@@ -173,7 +173,7 @@ const ChartPanel = ({ chartType, results, onChartClick, visibleBars, height }) =
       },
       markPoint: {
         data: signals
-          .filter(sig => validDatesSet.has(sig.date))
+          .filter(sig => validDatesSet.has(sig.bar_date || sig.date))
           .map(sig => {
             const name = sig.action || (sig.type === 'buy' ? '买入' : '卖出');
             let valueStr;
@@ -188,7 +188,7 @@ const ChartPanel = ({ chartType, results, onChartClick, visibleBars, height }) =
             }
             return {
               name,
-              coord: [sig.date, sig.price],
+              coord: [sig.bar_date || sig.date, sig.price],
               value: valueStr,
               itemStyle: {
                 color: sig.itemStyle?.color || (sig.type === 'buy' ? palette.up : palette.down),

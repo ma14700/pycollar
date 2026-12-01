@@ -29,7 +29,7 @@ export default function ContractMonthSelect({ form, symbolsField = 'symbol', dis
             <Select mode="multiple" showSearch optionFilterProp="label" allowClear maxTagCount="responsive"
                 disabled={!product || disabled} loading={loading} options={filterContractMonthOptions(options, only159Contracts)} placeholder="选择具体合约"
                 notFoundContent={loading ? '加载合约中…' : error ? '合约加载失败' : '暂无可用合约'}
-                onChange={value => { if (value.length) form.setFieldsValue({ data_provider: form.getFieldValue('data_provider') === 'gm' ? 'gm' : 'tqsdk', data_source: 'main' }); }} />
+                onChange={value => { if (value.length) form.setFieldsValue({ data_provider: ['gm', 'tdx'].includes(form.getFieldValue('data_provider')) ? form.getFieldValue('data_provider') : 'tqsdk', data_source: 'main' }); }} />
         </Form.Item>
         {months.length > 0 && product && <Alert type="info" showIcon style={{ marginBottom: 16 }}
             message={`已选择 ${months.length} 个具体合约，按合约分别分析`} />}

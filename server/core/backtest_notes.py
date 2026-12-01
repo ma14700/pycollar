@@ -62,7 +62,7 @@ class NoteChart(BaseModel):
 class NoteSnapshot(BaseModel):
     symbol: str = Field(pattern=r'^[A-Za-z]+(?:0|\d{3,4})$', max_length=24)
     period: Literal['5', '60']
-    data_provider: Literal['akshare', 'tqsdk', 'gm']
+    data_provider: Literal['akshare', 'tqsdk', 'gm', 'tdx']
     data_source: Literal['main', 'weighted']
     synthesize_60: bool = False
     candle_end_ms: int | None = Field(default=None, ge=0)

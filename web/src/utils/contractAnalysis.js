@@ -12,5 +12,5 @@ export function analysisSymbols(symbols, months, market = 'futures') {
 export function buildContractComparisons(payload, months) {
     const selected = normalizeContractMonths(months);
     return analysisSymbols([payload.symbol], selected).map(symbol => ({ ...payload, symbol,
-        ...(selected.length ? { data_provider: payload.data_provider === 'gm' ? 'gm' : 'tqsdk', data_source: 'main' } : {}) }));
+        ...(selected.length ? { data_provider: ['gm', 'tdx'].includes(payload.data_provider) ? payload.data_provider : 'tqsdk', data_source: 'main' } : {}) }));
 }

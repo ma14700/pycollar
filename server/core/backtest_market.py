@@ -4,14 +4,16 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from .bar_clock import beijing_index
+from .bar_clock import beijing_index, labels_bar_end
 from .daily_macd import align_daily_macd
+from .synthetic_hour import synthesize_hour
 
 
 @dataclass(frozen=True)
 class PreparedMarket:
     bars: pd.DataFrame
     warning: str | None = None
+    execution_quarters: dict | None = None
 
 
 class InsufficientMarketHistory(ValueError):
@@ -32,16 +34,28 @@ def warmup_start(start, period, params):
 def prepare_market(fetch, *, symbol, period, market_type, data_provider, data_source,
                    start_date, end_date, start, end, contract_info, params, required_bars=None,
                    as_of=None, history_start=None, max_history_bars=None,
-                   synthesize_60=False, use_daily_macd=False, daily_history_start=None):
-    options = {'synthesize_60': True} if synthesize_60 and period == '60' else {}
+                   synthesize_60=False, use_daily_macd=False, daily_history_start=None,
+                   use_quarter_protection=False):
+    options = {'synthesize_60': True} if synthesize_60 and period == '60' and not use_quarter_protection else {}
+    execution_quarters = {} if use_quarter_protection else None
+    source_period = '15' if use_quarter_protection else period
+    source_end = end_date
+    if use_quarter_protection and end_date and labels_bar_end(source_period, data_provider):
+        source_end = (end + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
     if max_history_bars is not None and data_provider == 'tqsdk' and not (start_date or history_start or as_of):
-        options['data_length'] = min(10000, (max_history_bars * 5 if period == 'weekly' else max_history_bars) + 20)
-    selection = dict(symbol=symbol, market_type=market_type, end_date=end_date, data_source=data_source,
+        source_ratio = 4 if use_quarter_protection else 5 if period == 'weekly' else 1
+        options['data_length'] = min(10000, max_history_bars * source_ratio + 20)
+    selection = dict(symbol=symbol, market_type=market_type, end_date=source_end, data_source=data_source,
                      data_provider=data_provider, cache_contract=True)
-    bars = fetch(**selection, period=period, start_date=warmup_start(start, period, params),
+    bars = fetch(**selection, period=source_period, start_date=warmup_start(start, period, params),
                  required_start_date=start_date, **options)
     if bars is None or bars.empty:
         raise ValueError('未找到该品种的数据，请检查代码或日期范围')
+    if use_quarter_protection:
+        if source_end != end_date:
+            bars = bars.loc[beijing_index(bars.index) <= pd.Timestamp(source_end)]
+        bars = synthesize_hour(bars, symbol, market_type, data_provider, source_minutes=15,
+                               execution_quarters=execution_quarters)
     bars = bars.copy(deep=False)
     bars.index = beijing_index(bars.index)
     bars = bars.sort_index()
@@ -69,8 +83,8 @@ def prepare_market(fetch, *, symbol, period, market_type, data_provider, data_so
     data_start = bars.index[0]
     if start is not None and data_start > start + pd.Timedelta(days=5):
         complete_contract = contract_info and bars.attrs.get('data_info', {}).get('history_complete')
-        if data_provider in ('tqsdk', 'gm') and not complete_contract:
-            label = '天勤免费滚动窗口' if data_provider == 'tqsdk' else '掘金可用行情'
+        if data_provider in ('tqsdk', 'gm', 'tdx') and not complete_contract:
+            label = {'tqsdk': '天勤免费滚动窗口', 'gm': '掘金可用行情', 'tdx': '通达信可用行情'}[data_provider]
             raise ValueError(f'{label}无法覆盖所选开始日期 {start_date}，当前最早数据为 {data_start}。请缩短范围或清空日期使用近期窗口。')
         if complete_contract:
             warning = f'【合约行情】{symbol} 的完整可用历史始于 {data_start:%Y-%m-%d}，所选月份范围按实际行情回测。'
@@ -91,4 +105,4 @@ def prepare_market(fetch, *, symbol, period, market_type, data_provider, data_so
         except Exception as error:
             raise RuntimeError('日线MACD过滤数据获取或计算失败') from error
 
-    return PreparedMarket(bars, warning)
+    return PreparedMarket(bars, warning, execution_quarters)

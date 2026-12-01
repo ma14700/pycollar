@@ -16,6 +16,7 @@ from .bar_clock import BAR_END, bar_ends, beijing_index, labels_bar_end
 CACHE_DB_PATH = Path(__file__).resolve().parents[1] / 'market_cache.sqlite3'
 COLUMNS = ['Open', 'High', 'Low', 'Close', 'Volume', 'OpenInterest']
 LOWER_BOUND = -(2 ** 62)
+TDX_CACHE_VERSION = 'tdx:v2'
 _locks, _locks_guard = {}, threading.Lock()
 
 
@@ -52,7 +53,8 @@ def _cutoff(now, period, provider=None):
         return friday + pd.Timedelta(days=1)
     # Minute bars may start at session offsets (e.g. a 60m bar at 10:30).
     # Advance the coverage frontier as those bars finish, not at wall-clock hours.
-    lag = 0 if labels_bar_end(period, provider) else int(period)
+    # TDX reports the actual close, including shortened bars at session end.
+    lag = 0 if provider == 'tdx' or labels_bar_end(period, provider) else int(period)
     return now.floor('min') - pd.Timedelta(minutes=lag) + pd.Timedelta(minutes=1)
 
 
@@ -179,7 +181,9 @@ class MarketCache:
                 full_series=False):
         if not is_contract(symbol):
             raise ValueError('本地行情缓存只接受具体期货合约')
-        key = (provider, symbol.upper(), str(period))
+        # TDX v1 bars used an incompatible clock and could overstate historical coverage.
+        storage_provider = TDX_CACHE_VERSION if provider == 'tdx' else provider
+        key = (storage_provider, symbol.upper(), str(period))
         with _lock((str(self.path.resolve()), *key)):
             now = _now()
             cutoff = _seconds(_cutoff(now, period, provider))
@@ -187,7 +191,7 @@ class MarketCache:
             current = end >= cutoff
             end = _required_upper(end, period)
             required_start = required_start_date if required_start_date is not None else start_date
-            warmup = _seconds(start_date) if provider == 'gm' and start_date else None
+            warmup = _seconds(start_date) if provider in ('gm', 'tdx') and start_date else None
             delivery_month = pd.Timestamp(year=2000 + int(symbol[-4:-2]), month=int(symbol[-2:]), day=1)
             expired_snapshot = end_date is None and now >= delivery_month + pd.offsets.MonthBegin(1)
             expiry = _seconds(delivery_month + pd.offsets.MonthBegin(1))
@@ -239,8 +243,8 @@ class MarketCache:
                         # over weekends and holidays. Longer gaps remain unverified.
                         if 0 <= first - queried_start <= 10 * 86400:
                             lower = min(lower, queried_start)
-                        if warmup is not None:
-                            info['cache_requested_warmup'] = warmup
+                    if warmup is not None and (provider == 'tdx' or 'queried_start' in info):
+                        info['cache_requested_warmup'] = warmup
                     upper = _observed_upper(last, period)
                     records = [(*key, _seconds(date), *map(float, row))
                                for date, row in zip(fresh.index, fresh[COLUMNS].itertuples(index=False, name=None))]

@@ -33,7 +33,7 @@ export function applyContractBacktest(request, month) {
     }
     return {
         ...request, ...window, symbol: `${match[1].toUpperCase()}${month}`,
-        data_provider: request.data_provider === 'gm' ? 'gm' : 'tqsdk', data_source: 'main',
+        data_provider: ['gm', 'tdx'].includes(request.data_provider) ? request.data_provider : 'tqsdk', data_source: 'main',
     };
 }
 

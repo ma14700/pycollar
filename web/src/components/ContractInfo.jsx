@@ -20,6 +20,7 @@ const ContractInfo = ({ form, quoteInfo }) => {
     marketType, commissionRate: (commissionPercent ?? 0.01) / 100, commissionPerLot: commissionPerLot ?? 0,
   });
   const display = (value, digits = 2) => (value === undefined ? '—' : value.toFixed(digits));
+  const dateLabel = quoteInfo.quote_kind === 'daily_close' ? '日线收盘日期' : '行情日期';
 
   return (
     <div
@@ -32,7 +33,9 @@ const ContractInfo = ({ form, quoteInfo }) => {
       }}
     >
       <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: quoteInfo.price_basis ? '4px' : '10px', fontWeight: 500 }}>
-        合约详情参考 ({quoteInfo.date})
+        合约详情参考 {quoteInfo.quote_kind
+          ? <span>（{dateLabel} {quoteInfo.date ? <time dateTime={quoteInfo.date}>{quoteInfo.date}</time> : '未提供'}）</span>
+          : quoteInfo.date && `(${quoteInfo.date})`}
       </div>
       {quoteInfo.price_basis && (
         <div style={{ fontSize: '11px', color: 'var(--text-faint)', marginBottom: '10px' }}>{quoteInfo.price_basis}</div>

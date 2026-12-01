@@ -10,6 +10,7 @@ from .data_loader import fetch_data
 from .gm_provider import gm_symbol
 from .keep_simple_v2 import TAKE_HALF_R, apply_weights, daily_indicators, metrics, prepare, replay
 from .synthetic_hour import BONDS, FINANCIAL
+from .tdx_provider import tdx_symbol
 from .tq_provider import tq_symbol
 
 CHECK_LABELS = {
@@ -103,6 +104,8 @@ def run_keep_simple_v2_backtest(symbol, start_date=None, end_date=None, data_pro
         provider_symbol = tq_symbol(product + "0", "weighted")
     elif data_provider == "gm":
         provider_symbol = gm_symbol(product + "0", "weighted", "futures")
+    elif data_provider == "tdx":
+        provider_symbol = tdx_symbol(product + "0", "weighted")[2]
     else:
         raise ValueError("请选择可提供加权总持仓的行情源")
     now = pd.Timestamp.now(tz="Asia/Shanghai").tz_localize(None)

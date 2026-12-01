@@ -42,7 +42,7 @@ class BacktestRequest(BaseModel):
     end_date: Optional[str] = None   # 结束时间 (YYYY-MM-DD)
     strategy_name: str = "TrendFollowingStrategy"
     data_source: str = "main" # 数据来源: main (主力), weighted (加权/指数)
-    data_provider: Literal['akshare', 'tqsdk', 'gm'] = 'akshare'
+    data_provider: Literal['akshare', 'tqsdk', 'gm', 'tdx'] = 'akshare'
     contract_month: Optional[str] = Field(default=None, pattern=r'^\d{2}(0[1-9]|1[0-2])$')
     contract_end_date: Optional[str] = Field(default=None, pattern=r'^\d{4}-\d{2}-\d{2}$')
     synthesize_60: bool = False

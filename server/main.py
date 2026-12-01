@@ -24,6 +24,8 @@ from core.data_loader import fetch_futures_data
 from core.constants import FUTURES_MULTIPLIERS, FUTURES_NAMES
 from core.tq_provider import provider_status, fetch_tq_quote, fetch_tq_contracts, tq_symbol
 from core.gm_provider import provider_status as gm_provider_status, fetch_gm_quote, fetch_gm_contracts
+from core.tdx_provider import provider_status as tdx_provider_status, fetch_tdx_quote, fetch_tdx_contracts
+from core.futures_fundamentals import fetch_futures_fundamentals
 from core.market_cache import MarketCache, ResourceValue
 from core.candle_compare import compare_market_candles
 from core.cross_probability import market_cross_probability
@@ -56,18 +58,30 @@ app.add_middleware(
 
 @app.get('/api/data/providers')
 def get_data_providers():
-    return {"tqsdk": provider_status(), "gm": gm_provider_status()}
+    return {"tqsdk": provider_status(), "gm": gm_provider_status(), "tdx": tdx_provider_status()}
 
 
 @app.get('/api/futures/contracts')
-def get_futures_contracts(symbol: str, data_provider: Literal['tqsdk', 'gm'] = 'tqsdk'):
+def get_futures_contracts(symbol: str, data_provider: Literal['tqsdk', 'gm', 'tdx'] = 'tqsdk'):
     try:
         resolved = tq_symbol(symbol)
         if not resolved.startswith('KQ.m@'):
             raise ValueError('请选择期货品种后查询具体合约')
-        loader = fetch_gm_contracts if data_provider == 'gm' else fetch_tq_contracts
-        return MarketCache().resource(f'contracts:v2:{data_provider}:{resolved}',
+        loader = {'gm': fetch_gm_contracts, 'tdx': fetch_tdx_contracts}.get(data_provider, fetch_tq_contracts)
+        version = 'v3' if data_provider == 'tdx' else 'v2'
+        return MarketCache().resource(f'contracts:{version}:{data_provider}:{resolved}',
             lambda: {'contracts': loader(symbol)}, ttl=3600)
+    except ConnectionError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from None
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+
+
+@app.get('/api/futures/fundamentals')
+def get_futures_fundamentals(symbol: str, contract: Optional[str] = None):
+    try:
+        key = f'fundamentals:v2:{symbol.strip().upper()}:{(contract or "").strip().upper()}'
+        return MarketCache().resource(key, lambda: fetch_futures_fundamentals(symbol, contract), ttl=600)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from None
 
@@ -91,7 +105,7 @@ def market_quotes(refresh: bool = False):
 class CandleCompareRequest(BaseModel):
     symbol: str = Field(min_length=2, max_length=24)
     period: Literal['daily', '1', '5', '15', '30', '60'] = 'daily'
-    data_provider: Literal['akshare', 'tqsdk', 'gm'] = 'tqsdk'
+    data_provider: Literal['akshare', 'tqsdk', 'gm', 'tdx'] = 'tqsdk'
     data_source: Literal['main', 'weighted'] = 'main'
     window_size: int = Field(default=50, ge=10, le=500)
     top_k: int = Field(default=5, ge=1, le=20)
@@ -108,7 +122,7 @@ class CandleCompareRequest(BaseModel):
 class CrossProbabilityRequest(BaseModel):
     symbol: str = Field(min_length=2, max_length=24)
     period: Literal['daily', '1', '5', '15', '30', '60'] = 'daily'
-    data_provider: Literal['akshare', 'tqsdk', 'gm'] = 'tqsdk'
+    data_provider: Literal['akshare', 'tqsdk', 'gm', 'tdx'] = 'tqsdk'
     data_source: Literal['main', 'weighted'] = 'main'
     pairs: List[Literal['20/55', '20/144', '55/144']] = Field(min_length=1, max_length=3)
     observation_bars: Optional[int] = Field(default=None, strict=True, ge=1, le=10000)
@@ -144,7 +158,7 @@ class SimulationPosition(BaseModel):
 class SimulationSnapshot(BaseModel):
     revision: int = Field(ge=1)
     symbol: str = Field(min_length=2, max_length=24, pattern=r'^[A-Za-z]+(?:0|\d{4})$')
-    data_provider: Literal['akshare', 'tqsdk', 'gm']
+    data_provider: Literal['akshare', 'tqsdk', 'gm', 'tdx']
     data_source: Literal['main', 'weighted'] = 'main'
     period: Literal['5', '60'] = '60'
     synthesize_60: bool = False
@@ -181,7 +195,7 @@ def put_simulation_record(record_id: str, snapshot: SimulationSnapshot, db: Sess
 def list_simulation_records(db: Session = Depends(get_db), *,
                             page: Annotated[int, Query(ge=1)] = 1, limit: Annotated[int, Query(ge=1, le=100)] = 10,
                             query: Annotated[str, Query(max_length=100)] = '',
-                            provider: Literal['tqsdk', 'gm', 'akshare'] | None = None,
+                            provider: Literal['tqsdk', 'gm', 'akshare', 'tdx'] | None = None,
                             position: bool | None = None, sort: str = 'updated_at',
                             direction: Literal['asc', 'desc'] = 'desc'):
     return simulation_page(db, page=page, limit=limit, query=query, provider=provider,
@@ -233,7 +247,7 @@ class SimulatedMarketRequest(BaseModel):
     symbol: str = Field(min_length=2, max_length=24, pattern=r'^[A-Za-z]+(?:0|\d{4})$')
     start_date: Optional[str] = Field(default=None, min_length=10, max_length=10, pattern=r'^\d{4}-\d{2}-\d{2}$')
     synthesize_60: bool = False
-    data_provider: Literal['akshare', 'tqsdk', 'gm'] = 'tqsdk'
+    data_provider: Literal['akshare', 'tqsdk', 'gm', 'tdx'] = 'tqsdk'
     period: Literal['5', '60'] = '60'
 
 
@@ -241,7 +255,7 @@ class SimulatedDailyRequest(BaseModel):
     data_source: Literal['main', 'weighted'] = 'main'
     symbol: str = Field(min_length=2, max_length=24, pattern=r'^[A-Za-z]+(?:0|\d{4})$')
     start_date: str = Field(min_length=10, max_length=10, pattern=r'^\d{4}-\d{2}-\d{2}$')
-    data_provider: Literal['akshare', 'tqsdk', 'gm'] = 'tqsdk'
+    data_provider: Literal['akshare', 'tqsdk', 'gm', 'tdx'] = 'tqsdk'
 
 
 @app.post('/api/simulated-market/daily')
@@ -371,7 +385,7 @@ def get_symbols(market_type: str = 'futures'):
                                    ttl=86400 if market_type == 'futures' else 21600)
 
 @app.get("/api/quote/latest")
-def get_latest_quote(symbol: str, market_type: str = 'futures', data_source: str = 'main', data_provider: Literal['akshare', 'tqsdk', 'gm'] = 'akshare'):
+def get_latest_quote(symbol: str, market_type: str = 'futures', data_source: str = 'main', data_provider: Literal['akshare', 'tqsdk', 'gm', 'tdx'] = 'akshare'):
     try:
         if data_provider == 'tqsdk':
             if market_type != 'futures':
@@ -379,6 +393,10 @@ def get_latest_quote(symbol: str, market_type: str = 'futures', data_source: str
             return fetch_tq_quote(symbol, data_source)
         if data_provider == 'gm':
             return fetch_gm_quote(symbol, data_source, **({'market_type': market_type} if market_type != 'futures' else {}))
+        if data_provider == 'tdx':
+            if market_type != 'futures':
+                raise ValueError('通达信直连在本平台当前仅支持期货')
+            return fetch_tdx_quote(symbol, data_source)
         if market_type == 'stock':
              # 股票日线 (使用最近一年的数据以加快速度)
              start_dt = (datetime.datetime.now() - datetime.timedelta(days=365)).strftime("%Y%m%d")
@@ -416,6 +434,8 @@ def get_latest_quote(symbol: str, market_type: str = 'futures', data_source: str
         }
     except HTTPException:
         raise
+    except ConnectionError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from None
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception:
@@ -454,7 +474,7 @@ class BatchAnalyzeRequest(BaseModel):
     market_type: str = "futures"
     strategy_params: Dict[str, Any]
     strategy_name: str = "TrendFollowingStrategy"
-    data_provider: Literal['akshare', 'tqsdk', 'gm'] = 'akshare'
+    data_provider: Literal['akshare', 'tqsdk', 'gm', 'tdx'] = 'akshare'
     data_source: Literal['main', 'weighted'] = 'main'
     synthesize_60: bool = False
 
@@ -479,7 +499,7 @@ class StrategyDetailRequest(BaseModel):
     strategy_name: str
     strategy_params: Dict[str, Any]
     market_type: Literal['futures', 'stock'] = 'futures'
-    data_provider: Literal['akshare', 'tqsdk', 'gm'] = 'akshare'
+    data_provider: Literal['akshare', 'tqsdk', 'gm', 'tdx'] = 'akshare'
     data_source: Literal['main', 'weighted'] = 'main'
     start_date: Optional[str] = None
     as_of: Optional[str] = None
@@ -503,7 +523,7 @@ class ScanRequest(BaseModel):
     market_type: Literal['futures', 'stock'] = 'futures'
     strategy_params: Dict[str, Any]
     strategy_name: str = "TrendFollowingStrategy"
-    data_provider: Literal['akshare', 'tqsdk', 'gm'] = 'akshare'
+    data_provider: Literal['akshare', 'tqsdk', 'gm', 'tdx'] = 'akshare'
     data_source: Literal['main', 'weighted'] = 'main'
     synthesize_60: bool = False
 
@@ -516,7 +536,7 @@ class AGradeBacktestRequest(BaseModel):
     symbol: str = Field(min_length=2, max_length=24, pattern=r'^[A-Za-z]+(?:0|\d{4})$')
     start_date: str = Field(default='2026-08-23', min_length=10, max_length=10)
     end_date: Optional[str] = Field(default=None, min_length=10, max_length=10)
-    data_provider: Literal['akshare', 'tqsdk', 'gm'] = 'gm'
+    data_provider: Literal['akshare', 'tqsdk', 'gm', 'tdx'] = 'gm'
     min_score: int = Field(default=5, ge=4, le=6)
     require_oi_inflow: bool = False
     stop_multiplier: float = Field(default=1.2, ge=0.5, le=3.0, allow_inf_nan=False)
@@ -543,7 +563,7 @@ class KeepSimpleV2BacktestRequest(BaseModel):
     symbol: str = Field(min_length=2, max_length=24, pattern=r'^[A-Za-z]+(?:0|99)$')
     start_date: datetime.date | None = None
     end_date: datetime.date | None = None
-    data_provider: Literal['tqsdk', 'gm'] = 'tqsdk'
+    data_provider: Literal['tqsdk', 'gm', 'tdx'] = 'tqsdk'
     cooling_enabled: bool = False
 
 

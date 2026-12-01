@@ -702,5 +702,11 @@ class MA20MA55PartialTakeProfitStrategy(MA20MA55CrossoverStrategy):
 try:
     from .ma5_55_cross import MA5MA55CrossoverStrategy
     from .ma20_60_cross import MA20MA60CrossoverStrategy
+    from .fusion_strategies import (
+        FusionS1Strategy,
+        FusionS1BEStrategy,
+        FusionS1WinStrategy,
+        FusionS2Strategy,
+    )
 except ImportError:
     pass

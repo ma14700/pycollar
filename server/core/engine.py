@@ -108,6 +108,7 @@ class BacktestEngine:
             return {"error": f"未在代码中找到策略类 '{strategy_name}'。"}
         
         StrategyClass = getattr(strategy, strategy_name)
+        use_quarter_protection = getattr(StrategyClass, 'intrabar_breakeven', False)
         try:
             options = execution_options(strategy_params)
             if options['optimal_entry']:
@@ -116,6 +117,8 @@ class BacktestEngine:
                 strategy_params['contract_multiplier'] = get_multiplier(symbol)
             strategy_params = {**dict(StrategyClass.params._getitems()),
                                **self._filter_params(StrategyClass, strategy_params)}
+            if use_quarter_protection and (period != '60' or market_type != 'futures'):
+                raise ValueError('S1-BE 仅支持期货60分钟周期，自动使用15分钟行情合成')
         except (ValueError, TypeError) as error:
             return {"error": f"策略参数无效: {error}"}
 
@@ -140,6 +143,7 @@ class BacktestEngine:
                 as_of=as_of, history_start=history_start, max_history_bars=max_history_bars,
                 synthesize_60=synthesize_60, use_daily_macd=strategy_name == 'MA20MA60DailyMACDStrategy',
                 daily_history_start=daily_history_start,
+                use_quarter_protection=use_quarter_protection,
             )
         except InsufficientMarketHistory as error:
             return {'error': str(error), **({'status': 'insufficient_history'} if scan_window is not None else {})}
@@ -191,6 +195,8 @@ class BacktestEngine:
         # 使用自定义 DataFeed
         FeedClass = DailyMACDStrategyData if 'daily_dif' in df_raw else StrategyData
         data = FeedClass(dataname=df_raw, timeframe=timeframe, compression=compression)
+        if prepared.execution_quarters is not None:
+            data.execution_quarters = prepared.execution_quarters
         cerebro.adddata(data)
         
         # 2. 添加策略
@@ -225,7 +231,7 @@ class BacktestEngine:
         if end is not None:
             visible = visible[visible < end + pd.Timedelta(days=1)]
         data_info = {**df_raw.attrs.get('data_info', {}), "provider": data_provider,
-                     "provider_name": {'tqsdk': '天勤 TqSdk 免费版', 'gm': '掘金量化'}.get(data_provider, '原有行情'),
+                     "provider_name": {'tqsdk': '天勤 TqSdk 免费版', 'gm': '掘金量化', 'tdx': '通达信直连'}.get(data_provider, '原有行情'),
                      "symbol": symbol, "data_source": data_source, "period": period,
                      "contract_month": contract_month, "bars": len(visible),
                      "start": str(visible.min()), "end": str(visible.max())}
@@ -375,7 +381,7 @@ class BacktestEngine:
         params['disable_auto_close'] = True
         params.setdefault('print_log', False)
         params.setdefault('contract_multiplier', get_multiplier(symbol) if market_type == 'futures' else 1)
-        if start_date is None and data_provider not in ('tqsdk', 'gm'):
+        if start_date is None and data_provider not in ('tqsdk', 'gm', 'tdx'):
             days = 1095 if period == 'weekly' else 365
             if scan_window is not None:
                 days = max(days, scan_window * (7 if period == 'weekly' else 2))

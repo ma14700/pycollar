@@ -68,7 +68,7 @@ export default function SimulatedMarketPage({active=true}) {
     const previousProduct=useRef(), previousStart=useRef(null);
     const {session,savedSnapshot,saving,saveError,saveConflict,startSession,restoreSession,saveSession,invalidateSave}=useSimulationSession();
     const contractRange=useMemo(()=>mode==='contract' && contract ? contractWindow(contract) : null,[mode,contract]);
-    const contractProvider=provider==='gm'?'gm':'tqsdk';
+    const contractProvider = ['gm', 'tdx'].includes(provider) ? provider : 'tqsdk';
     const changeContract = useCallback(value => {
         if(value && !contract) previousStart.current=form.getFieldValue('start_date');
         if(value && form.getFieldValue('data_provider')==='akshare') {

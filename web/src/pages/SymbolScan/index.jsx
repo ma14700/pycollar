@@ -13,7 +13,7 @@ import { tomorrowStrategyOptions, getTomorrowDetailRequest, buildScanDetailChart
 const { Option } = Select;
 const price = value => Number.isFinite(value) ? value.toFixed(2) : '—';
 const periods = { daily: '日线', weekly: '周线', 60: '60分钟', 30: '30分钟', 15: '15分钟', 5: '5分钟' };
-const providers = { tqsdk: '天勤', gm: '掘金量化', akshare: '原有行情' };
+const providers = { tqsdk: '天勤', gm: '掘金量化', tdx: '通达信直连', akshare: '原有行情' };
 const statusLabels = {
     filled: ['success', '已模拟成交'], partial_fill: ['processing', '部分成交'],
     pending: ['processing', '待成交'], margin: ['error', '保证金不足'],

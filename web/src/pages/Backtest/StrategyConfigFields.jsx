@@ -2,12 +2,35 @@ import React from 'react';
 import { Alert, Col, Form, Input, Radio, Row, Select, Switch, InputNumber } from 'antd';
 import RiskRewardInputs from '../../components/RiskRewardInputs';
 import PointExitInputs from '../../components/PointExitInputs';
-import { strategyOptions, isFixedMA144Strategy, isMA55144Strategy, OPTIMIZABLE_STRATEGIES } from '../../utils/backtestStrategies';
+import { strategyOptions, isFixedMA144Strategy, isMA55144Strategy, isFusionStrategy, requiresEvenLots, fixedLotError, OPTIMIZABLE_STRATEGIES } from '../../utils/backtestStrategies';
 import { getMA144ExitStrategy } from '../../utils/ma144ExitStrategies';
 
 const { Option } = Select;
 
+const FUSION_STRATEGY_TIPS = {
+  FusionS1BEStrategy: {
+    title: 'S1-BE · 融合守盈（先保本再减半 · 推荐）',
+    desc: '期货 60 分钟策略，自动用 15 分钟行情合成并判断盘中止损与保本。MA20/55 交叉入场，死水盘跳过。止损后同向回踩可补票 1 次，推保本后连续 2 根收盘破 MA20 才平半仓。',
+  },
+  FusionS1Strategy: {
+    title: 'S1 · 融合守盈（破 MA20 直接减半）',
+    desc: '60m 交叉点火+死水跳过+回踩补票 1 次+1R 保本；任意时候连续 2 根收盘破 MA20 先平半仓锁盈，剩半仓拿到 MA20/55 反叉。（建议固定手数 ≥2）',
+  },
+  FusionS1WinStrategy: {
+    title: 'S1-Win · 融合守盈（浮盈时破 MA20 再减半）',
+    desc: '60m 交叉点火+死水跳过+回踩补票 1 次+1R 保本；仅当持仓处于浮盈状态时，连续 2 根破 MA20 才平半仓，剩半仓拿到 MA20/55 反叉。（建议固定手数 ≥2）',
+  },
+  FusionS2Strategy: {
+    title: 'S2 · 融合奔跑（不减半全仓拿反叉）',
+    desc: '60m 交叉点火+死水跳过+回踩补票 1 次+1R 保本；中途破 MA20 不减半，全仓一直拿到 MA20/55 反向交叉才平仓反手。',
+  },
+};
+
 const DUAL_MA_STRATEGIES = new Set([
+  'FusionS1BEStrategy',
+  'FusionS1Strategy',
+  'FusionS1WinStrategy',
+  'FusionS2Strategy',
   'TrendFollowingStrategy',
   'MA20MA55CrossoverStrategy',
   'MA20MA55PartialTakeProfitStrategy',
@@ -73,8 +96,12 @@ export default function StrategyConfigFields({
   const isPointExitStrategy = strategyType === 'MA20MA55PointExitStrategy';
   const isRR3Strategy = strategyType === 'MA20MA55RR3Strategy';
   const isDailyMACDStrategy = strategyType === 'MA20MA60DailyMACDStrategy';
+  const isFusion = isFusionStrategy(strategyType);
+  const evenLots = requiresEvenLots(strategyType);
+  const fusionTip = FUSION_STRATEGY_TIPS[strategyType];
   const isDKXStrategy = DKX_STRATEGIES.has(strategyType);
   const isFixedSizeOnly =
+    isFusion ||
     isRR3Strategy ||
     isMA144SignalStrategy ||
     isDirectionalMA55Strategy ||
@@ -121,6 +148,15 @@ export default function StrategyConfigFields({
         />
       </Form.Item>
 
+      {fusionTip && (
+        <Alert
+          type="success"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message={fusionTip.title}
+          description={fusionTip.desc}
+        />
+      )}
       {isPointExitStrategy && (
         <>
           <Alert
@@ -202,6 +238,20 @@ export default function StrategyConfigFields({
               </Form.Item>
             </Col>
           </Row>
+          {isFusion && (
+            <>
+              <Row gutter={12}>
+                <Col span={8}><Form.Item name="macd_fast" label="MACD快线"><Input type="number" /></Form.Item></Col>
+                <Col span={8}><Form.Item name="macd_slow" label="MACD慢线"><Input type="number" /></Form.Item></Col>
+                <Col span={8}><Form.Item name="macd_signal" label="MACD信号"><Input type="number" /></Form.Item></Col>
+              </Row>
+              <Row gutter={12}>
+                <Col span={8}><Form.Item name="sl_mult" label="止损波幅倍数"><Input type="number" step="0.05" /></Form.Item></Col>
+                <Col span={8}><Form.Item name="be_r" label="推保本倍数(R)"><Input type="number" step="0.1" /></Form.Item></Col>
+                <Col span={8}><Form.Item name="max_reentries" label="补票次数上限"><Input type="number" min={0} step={1} /></Form.Item></Col>
+              </Row>
+            </>
+          )}
           {strategyType === 'MA5MA55CrossoverStrategy' && (
             <Row gutter={16}>
               <Col span={12}>
@@ -331,6 +381,7 @@ export default function StrategyConfigFields({
           const sizeMode = getFieldValue('size_mode');
           if (
             (strategyType === 'TrendFollowingStrategy' || !sizeMode || sizeMode === 'atr_risk') &&
+            !isFusion &&
             !isRR3Strategy &&
             strategyType !== 'MA20MA55RiskRewardStrategy' &&
             !isMA144SignalStrategy &&
@@ -352,18 +403,20 @@ export default function StrategyConfigFields({
         <Form.Item
           name="fixed_size"
           label="固定手数 (手)"
-          initialValue={20}
+          initialValue={isFusion ? 2 : 20}
+          validateTrigger="onBlur"
+          extra={evenLots ? '输入偶数手（至少 2 手），以便精确减半。' : undefined}
           rules={[
             { required: true, message: '请输入固定手数' },
             {
-              validator: (_, value) =>
-                Number.isInteger(Number(value)) && Number(value) > 0
-                  ? Promise.resolve()
-                  : Promise.reject(new Error('固定手数须为正整数')),
+              validator: (_, value) => {
+                const error = fixedLotError(strategyType, value);
+                return error ? Promise.reject(new Error(error)) : Promise.resolve();
+              },
             },
           ]}
         >
-          <Input type="number" min={1} step={1} />
+          <Input type="number" min={evenLots ? 2 : 1} step={evenLots ? 2 : 1} />
         </Form.Item>
       ) : FLEXIBLE_SIZE_STRATEGIES.has(strategyType) ? (
         <>

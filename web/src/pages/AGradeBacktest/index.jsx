@@ -56,6 +56,7 @@ const REASON_META = {
 };
 const PROVIDERS = [
   { value: 'tqsdk', label: '天勤 TqSdk' },
+  { value: 'tdx', label: '通达信直连' },
   { value: 'gm', label: '掘金量化' },
 ];
 

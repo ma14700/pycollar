@@ -194,8 +194,8 @@ def find_similar_candles(df, window_size=50, top_k=5, min_similarity=0,
 
 def compare_market_candles(symbol, period='daily', data_provider='tqsdk', data_source='main', synthesize_60=False, **parameters):
     explicit_contract = is_contract(symbol)
-    if explicit_contract and (data_provider not in ('tqsdk', 'gm') or data_source != 'main'):
-        raise ValueError('具体合约对比须使用天勤或掘金行情和具体合约口径')
+    if explicit_contract and (data_provider not in ('tqsdk', 'gm', 'tdx') or data_source != 'main'):
+        raise ValueError('具体合约对比须使用天勤、掘金或通达信行情和具体合约口径')
     # The legacy loader may silently replace minute/weighted data. Do not allow
     # those ambiguous combinations in the shape-comparison feature.
     if data_provider == 'akshare' and ((period != 'daily' and not (period == '60' and synthesize_60)) or data_source != 'main'):
@@ -204,7 +204,7 @@ def compare_market_candles(symbol, period='daily', data_provider='tqsdk', data_s
     requested_start = boundary(window['start_date'] if window else parameters.get('search_start'))
     target_end = boundary(window['end_date'] if window else parameters.get('target_end'), end=True)
     gm_options = {}
-    if data_provider == 'gm':
+    if data_provider in ('gm', 'tdx'):
         if requested_start is not None:
             warmup_days = DAILY_HISTORY_DAYS if period == 'daily' else 180
             gm_options.update(start_date=(requested_start - pd.Timedelta(days=warmup_days)).strftime('%Y-%m-%d'),
@@ -215,7 +215,7 @@ def compare_market_candles(symbol, period='daily', data_provider='tqsdk', data_s
                     data_provider=data_provider, data_source=data_source,
                     **({'cache_contract': True} if explicit_contract else {}),
                     **({'synthesize_60': True} if synthesize_60 and period == '60' else {}),
-                    **(gm_options if data_provider == 'gm' else ({'required_start_date': window['start_date']} if window and synthesize_60 and period == '60' else {})))
+                    **(gm_options if data_provider in ('gm', 'tdx') else ({'required_start_date': window['start_date']} if window and synthesize_60 and period == '60' else {})))
     if df is None or df.empty:
         raise ValueError('未获取到行情，请检查品种、网络或天勤配置')
     df = df.sort_index().tail(10000).copy()
@@ -229,7 +229,7 @@ def compare_market_candles(symbol, period='daily', data_provider='tqsdk', data_s
     result['analysis_window'] = {'start': window['start_date'], 'end': window['end_date']} if window else None
     result['data_info'] = {
         **df.attrs.get('data_info', {}), 'provider': data_provider,
-        'provider_name': {'tqsdk': '天勤 TqSdk 免费版', 'gm': '掘金量化', 'akshare': '新浪财经'}[data_provider],
+        'provider_name': {'tqsdk': '天勤 TqSdk 免费版', 'gm': '掘金量化', 'tdx': '通达信直连', 'akshare': '新浪财经'}[data_provider],
         'symbol': symbol, 'data_source': data_source, 'period': period,
         'bars': len(df), 'start': str(df.index.min()), 'end': str(df.index.max()),
     }

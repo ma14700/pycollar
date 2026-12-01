@@ -2,6 +2,10 @@ import { ma144ExitStrategyOptions } from '../utils/ma144ExitStrategies.js';
 
 export const strategyNameMap = {
   ...Object.fromEntries(ma144ExitStrategyOptions.map(option => [option.value, option.label])),
+  'FusionS1BEStrategy': 'S1-BE · 融合守盈（先保本后减半·推荐）',
+  'FusionS1Strategy': 'S1 · 融合守盈（破MA20直接减半）',
+  'FusionS1WinStrategy': 'S1-Win · 融合守盈（浮盈再减半）',
+  'FusionS2Strategy': 'S2 · 融合奔跑（不减半全拿反叉）',
   'MA55BreakoutStrategy': 'MA55突破+背离离场',
   'MA55TouchExitStrategy': 'MA55突破+触碰平仓',
   'MA20MA55CrossoverStrategy': '20/55双均线交叉(多空)',

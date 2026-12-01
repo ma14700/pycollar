@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import api from '../utils/api.js';
 
 export function useContractCatalog(product, dataProvider) {
-    const provider = dataProvider === 'gm' ? 'gm' : 'tqsdk';
+    const provider = dataProvider === 'gm' || dataProvider === 'tdx' ? dataProvider : 'tqsdk';
     const key = product ? `${provider}:${product}` : null;
     const [request, setRequest] = useState(null);
     const [attempt, setAttempt] = useState(0);

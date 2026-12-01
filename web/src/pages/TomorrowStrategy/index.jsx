@@ -8,6 +8,7 @@ import DataSourceInfo from '../../components/DataSourceInfo';
 import ContractMonthSelect from '../../components/ContractMonthSelect';
 import PointExitInputs from '../../components/PointExitInputs';
 import { defaultAnalysisSymbols } from '../../utils/tradingDefaults';
+import { fixedLotError, requiresEvenLots } from '../../utils/backtestStrategies';
 import { tomorrowStrategyOptions, strategyParameterKeys, buildTomorrowAnalysisRequest, getTomorrowDetailRequest, buildTomorrowDetailChart } from '../../utils/tomorrowStrategy';
 
 const { Option } = Select;
@@ -239,7 +240,11 @@ const TomorrowStrategy = () => {
                                 <Select options={tomorrowStrategyOptions} onChange={(val) => {
                                     setStrategyType(val);
                                     const defaults = tomorrowStrategyOptions.find(option => option.value === val).defaults;
-                                    form.setFieldsValue({ ...Object.fromEntries(strategyParameterKeys.map(key => [key, undefined])), ...defaults });
+                                    form.setFieldsValue({
+                                        ...Object.fromEntries(strategyParameterKeys.map(key => [key, undefined])),
+                                        fixed_size: 20, ...defaults,
+                                        ...(val === 'FusionS1BEStrategy' ? { period: '60' } : {}),
+                                    });
                                 }} />
                             </Form.Item>
 
@@ -279,7 +284,14 @@ const TomorrowStrategy = () => {
                                 <Form.Item name="atr_period" label="ATR周期" preserve={false} rules={[{ required: true }]}><InputNumber min={1} precision={0} style={{ width: '100%' }} /></Form.Item>
                                 <Form.Item name="atr_multiplier" label="止损ATR倍数" preserve={false} rules={[{ required: true }]}><InputNumber min={0.1} style={{ width: '100%' }} /></Form.Item>
                             </>}
-                            <Form.Item name="fixed_size" label="固定手数" initialValue={20} rules={[{ required: true }]}><InputNumber min={1} precision={0} style={{ width: '100%' }} /></Form.Item>
+                            <Form.Item name="fixed_size" label="固定手数" initialValue={20} validateTrigger="onBlur"
+                                extra={requiresEvenLots(strategyType) ? '输入偶数手（至少 2 手），以便精确减半。' : undefined}
+                                rules={[{ required: true }, { validator: (_, value) => {
+                                    const error = fixedLotError(strategyType, value);
+                                    return error ? Promise.reject(new Error(error)) : Promise.resolve();
+                                } }]}>
+                                <InputNumber min={requiresEvenLots(strategyType) ? 2 : 1} precision={0} style={{ width: '100%' }} />
+                            </Form.Item>
                             <Form.Item name="margin_rate" label="保证金率" initialValue={0.12} rules={[{ required: true }]}><InputNumber min={0.01} max={1} step={0.01} style={{ width: '100%' }} /></Form.Item>
                             <p style={{ color: 'var(--text-muted)', fontSize: 12 }}>按已完成K线计算信号，市价单在下一根K线开盘成交。详情沿用生成结果时的策略配置。</p>
 

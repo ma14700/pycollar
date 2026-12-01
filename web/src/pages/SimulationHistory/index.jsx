@@ -11,7 +11,7 @@ const number = value => Number.isFinite(value) ? value.toLocaleString('zh-CN',{m
 const pct = value => Number.isFinite(value) ? `${value>0?'+':''}${number(value)}%` : '—';
 const valueColor = value => value>0?'#d9505e':value<0?'#20a087':'#64748b';
 const emptyStats={trades:0,wins:0,losses:0,flat:0,realized:0,unrealized:0,winRate:null};
-const labels={tqsdk:'天勤',gm:'掘金',akshare:'新浪'};
+const labels={tqsdk:'天勤',gm:'掘金',tdx:'通达信',akshare:'新浪'};
 const savedTime = value => value ? new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}) : '—';
 const contractType = row => row.data_source==='weighted'?'加权指数':/\d{4}$/.test(row.symbol)?'具体合约':'主力连续';
 

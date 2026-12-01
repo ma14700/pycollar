@@ -19,6 +19,7 @@ const DataProviderSelect = ({ form, onChange, disabled = false, contractOnly = f
             <Select disabled={disabled} onChange={onChange} options={[
                 { value: 'akshare', label: market === 'stock' ? '原有来源（东方财富 / 新浪）' : '新浪财经（原有来源）', disabled: contractOnly },
                 { value: 'tqsdk', label: '天勤 TqSdk 免费版', disabled: market !== 'futures' },
+                { value: 'tdx', label: '通达信直连（免登录）', disabled: market !== 'futures' },
                 { value: 'gm', label: '掘金量化' },
             ]} />
         </Form.Item>
@@ -33,6 +34,12 @@ const DataProviderSelect = ({ form, onChange, disabled = false, contractOnly = f
                 {status && !status.configured && <div>请先在本地 .env 中配置快期账号和密码。</div>}
                 <div>仅支持期货近期行情，最多 10000 根 K 线；周线由日线合成。结果标明实际日期范围。</div>
             </>}
+        />}
+        {provider === 'tdx' && <Alert
+            type={status && !status.installed ? 'warning' : 'info'}
+            showIcon style={{ marginBottom: 16 }}
+            message={status && !status.installed ? '通达信依赖 (opentdx) 尚未安装' : '通达信扩展行情直连'}
+            description={`支持国内期货主力连续、加权指数和具体合约。实际历史范围因品种和周期而异。${status?.max_bars ? `按日期查询时，单次最多读取 ${status.max_bars.toLocaleString('zh-CN')} 根原始 K 线。` : ''}`}
         />}
         {provider === 'gm' && <Alert type={status && (!status.configured || !status.installed) ? 'warning' : 'info'}
             showIcon style={{ marginBottom: 16 }}

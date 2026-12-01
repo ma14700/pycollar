@@ -1,6 +1,7 @@
 """Order/trade recording and accounting instrumentation for strategies."""
 import datetime
 import pandas as pd
+from backtrader import num2date
 from .accounting import closed_trade_stats
 
 
@@ -159,7 +160,9 @@ def make_logging_strategy(strategy_class, start_date, market_type):
                 self.trades_history = []
 
             if order.status in [order.Completed]:
-                dt_dt = self.datas[0].datetime.datetime(0)
+                bar_dt = self.datas[0].datetime.datetime(0)
+                intrabar_fill = order.info.get('fusion_bar_start')
+                dt_dt = pd.Timestamp(num2date(order.executed.dt)).round('s') if intrabar_fill else bar_dt
 
                 dt = dt_dt.strftime('%Y-%m-%d %H:%M:%S')
 
@@ -266,6 +269,7 @@ def make_logging_strategy(strategy_class, start_date, market_type):
                     "signal_date": order.info.get('signal_time'),
                     "execution_delay_bars": order.info.get('execution_delay_bars', 1),
                     "date": dt,
+                    **({"bar_date": intrabar_fill.strftime('%Y-%m-%d %H:%M:%S')} if intrabar_fill else {}),
                     "type": "buy" if order.isbuy() else "sell",
                     "action": action_type,
                     "price": float(price),

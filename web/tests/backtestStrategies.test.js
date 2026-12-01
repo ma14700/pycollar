@@ -36,7 +36,7 @@ test('20/55 point exits have independent positive profit/loss distances and fixe
     }
 });
 import assert from 'node:assert/strict';
-import { defaultStrategyParameters, buildStrategyParameters, pickStrategyParameters, strategyOptions } from '../src/utils/backtestStrategies.js';
+import { defaultStrategyParameters, configuredStrategyValues, buildStrategyParameters, pickStrategyParameters, strategyOptions } from '../src/utils/backtestStrategies.js';
 import { createBacktestTask } from '../src/utils/backtestTask.js';
 import { buildBacktestSaveRequests } from '../src/utils/backtestSave.js';
 
@@ -73,11 +73,20 @@ test('strategy defaults keep distinct MA periods, direction parameters and exits
 });
 
 test('per-strategy drafts preserve explicit booleans and ignore common dates and lot size', () => {
-    assert.deepEqual(pickStrategyParameters({ fast_period:5,allow_reverse:false,fixed_size:3,margin_rate:.12,symbol:['JM0'],period:'daily' }), {fast_period:5,allow_reverse:false});
+    assert.deepEqual(pickStrategyParameters({ fast_period:5,allow_reverse:false,fixed_size:3,margin_rate:.12,symbol:['JM0'],period:'daily' }), {fast_period:5,allow_reverse:false,fixed_size:3});
     const draft={...defaultStrategyParameters('MA5MA55CrossoverStrategy'),fast_period:7,slow_period:80,allow_reverse:false};
     const params=buildStrategyParameters('MA5MA55CrossoverStrategy',{...draft,fixed_size:2,entry_delay_bars:1,exit_delay_bars:1});
     assert.equal(params.fast_period,7);assert.equal(params.slow_period,80);assert.equal(params.allow_reverse,false);
     assert.equal(defaultStrategyParameters('MA20MA144LongOnlyStrategy').fast_period,20);
+});
+
+test('fusion submission retains each strategy lot count and rejects odd partial exits', () => {
+    const name = 'FusionS1BEStrategy';
+    const config = pickStrategyParameters({ fixed_size: 8 });
+    assert.equal(buildStrategyParameters(name, configuredStrategyValues(name, { fixed_size: 2 }, config)).fixed_size, 8);
+    assert.equal(buildStrategyParameters(name, configuredStrategyValues(name, { fixed_size: 8 })).fixed_size, 2);
+    assert.throws(() => buildStrategyParameters(name, { fixed_size: 3 }), /偶数/);
+    assert.equal(buildStrategyParameters('FusionS2Strategy', { fixed_size: 3 }).fixed_size, 3);
 });
 
 test('daily MACD strategy keeps the requested 20/60 periods and common execution delays',()=>{

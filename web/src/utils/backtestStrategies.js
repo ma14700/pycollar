@@ -6,15 +6,35 @@ export const OPTIMIZABLE_STRATEGIES = new Set([
     'TrendFollowingStrategy', 'MA55BreakoutStrategy', 'DKXStrategy',
     'DKXPartialTakeProfitStrategy', 'DKXFixedTPSLStrategy',
 ]);
+export const FUSION_STRATEGIES = new Set([
+    'FusionS1BEStrategy',
+    'FusionS1Strategy',
+    'FusionS1WinStrategy',
+    'FusionS2Strategy',
+]);
+export const isFusionStrategy = name => FUSION_STRATEGIES.has(name);
+export const requiresEvenLots = name => isFusionStrategy(name) && name !== 'FusionS2Strategy';
+export function fixedLotError(name, value) {
+    const lots = Number(value);
+    if (!Number.isInteger(lots) || lots < 1) return '固定手数须为正整数';
+    if (requiresEvenLots(name) && lots % 2 !== 0) return '减半策略请输入大于等于 2 的偶数手数';
+    return null;
+}
 export const strategyOptions = Object.entries({ ...Object.fromEntries(tomorrowStrategyOptions.map(item => [item.value,item.label])), ...strategyNameMap }).map(([value,label]) => ({value,label}));
-export const strategyParameterKeys = ['fast_period','slow_period','exit_period','ma_period','macd_fast','macd_slow','macd_signal','dkx_period','dkx_ma_period','atr_period','atr_multiplier','size_mode','risk_per_trade','equity_percent','take_profit_points','stop_loss_points','sl_mode','sl_value','tp_mode','tp_value','ma_type','risk_reward_ratio','allow_reverse','use_expma','exit_on_opposite_cross'];
-export const pickStrategyParameters = values => Object.fromEntries(strategyParameterKeys.filter(key => values[key] !== undefined).map(key => [key,values[key]]));
+export const strategyParameterKeys = ['fast_period','slow_period','exit_period','ma_period','macd_fast','macd_slow','macd_signal','dkx_period','dkx_ma_period','atr_period','atr_multiplier','sl_mult','be_r','max_reentries','size_mode','fixed_size','risk_per_trade','equity_percent','take_profit_points','stop_loss_points','sl_mode','sl_value','tp_mode','tp_value','ma_type','risk_reward_ratio','allow_reverse','use_expma','exit_on_opposite_cross'];
+export const pickStrategyParameters = values => Object.fromEntries(
+    strategyParameterKeys.filter(key => values[key] !== undefined).map(key => [key, values[key]])
+);
 export const isFixedMA144Strategy = name => Boolean(getMA144ExitStrategy(name)) || ['MA20MA144LongOnlyStrategy','MA20MA144ShortOnlyStrategy','MA20MA144LongShortStrategy'].includes(name);
 export const isMA55144Strategy = name => ['MA55MA144CrossoverStrategy','MA55MA144LongOnlyStrategy','MA55MA144ShortOnlyStrategy'].includes(name);
 export function defaultStrategyParameters(name) {
     const option = tomorrowStrategyOptions.find(item => item.value === name);
     return { atr_period:14,atr_multiplier:3,risk_per_trade:.02,equity_percent:.1,size_mode:'fixed',
         ...(option?.defaults || (isMA55144Strategy(name) ? {fast_period:55,slow_period:144} : {fast_period:20,slow_period:144,exit_period:55})) };
+}
+export function configuredStrategyValues(name, commonValues, strategyValues) {
+    const defaults = defaultStrategyParameters(name);
+    return { ...commonValues, fixed_size: 20, ...defaults, ...strategyValues };
 }
 export function buildStrategyParameters(strategyType, values) {
     const isMA144SignalStrategy = isFixedMA144Strategy(strategyType);
@@ -27,7 +47,33 @@ export function buildStrategyParameters(strategyType, values) {
       const marginRate = values.margin_rate !== undefined ? parseFloat(values.margin_rate) : 0.1;
 
       // Strategy params construction logic
-      if (strategyType === 'MA20MA60DailyMACDStrategy') {
+      if (isFusionStrategy(strategyType)) {
+        const lotError = fixedLotError(strategyType, values.fixed_size ?? 2);
+        if (lotError) throw new Error(lotError);
+        params = {
+            fast_period: Number(values.fast_period ?? 20),
+            slow_period: Number(values.slow_period ?? 55),
+            macd_fast: Number(values.macd_fast ?? 12),
+            macd_slow: Number(values.macd_slow ?? 26),
+            macd_signal: Number(values.macd_signal ?? 9),
+            sl_mult: Number(values.sl_mult ?? 1.25),
+            be_r: Number(values.be_r ?? 1),
+            max_reentries: Number(values.max_reentries ?? 1),
+            size_mode: 'fixed',
+            fixed_size: Number(values.fixed_size ?? 2),
+            margin_rate: marginRate,
+            contract_multiplier: contractMultiplier,
+        };
+        const periods = ['fast_period', 'slow_period', 'macd_fast', 'macd_slow', 'macd_signal'];
+        if (periods.some(key => !Number.isInteger(params[key]) || params[key] <= 0)
+            || params.fast_period >= params.slow_period || params.macd_fast >= params.macd_slow) {
+            throw new Error('均线和 MACD 周期须为正整数，且快线周期小于慢线周期');
+        }
+        if (!Number.isInteger(params.max_reentries) || params.max_reentries < 0
+            || ['sl_mult', 'be_r'].some(key => !Number.isFinite(params[key]) || params[key] <= 0)) {
+            throw new Error('止损和保本倍数须大于 0，补票次数须为非负整数');
+        }
+      } else if (strategyType === 'MA20MA60DailyMACDStrategy') {
         params = {fast_period:20, slow_period:60, size_mode:'fixed', fixed_size:Number(values.fixed_size || 20),
             contract_multiplier:contractMultiplier, margin_rate:marginRate};
       } else if (strategyType === 'TrendFollowingStrategy') {

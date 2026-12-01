@@ -13,6 +13,7 @@ from pathlib import Path
 import pandas as pd
 
 from server.core.keep_simple_v2 import MARKET_COLUMNS, apply_weights, metrics, prepare, replay
+from server.core.tdx_provider import fetch_tdx_data, tdx_symbol
 from server.core.tq_provider import credentials, tq_symbol
 
 DEFAULT_PRODUCTS = ("SA", "FG", "FU", "MA", "P", "AG")
@@ -27,7 +28,8 @@ def serial_frame(serial: pd.DataFrame) -> pd.DataFrame:
                         index=pd.DatetimeIndex(timestamps, name="timestamp"))
 
 
-def provider_inputs(data_dir: Path | None, products=DEFAULT_PRODUCTS):
+def provider_inputs(data_dir: Path | None, products=DEFAULT_PRODUCTS, provider: str = "tqsdk",
+                    start: pd.Timestamp | None = None, end: pd.Timestamp | None = None):
     if data_dir is not None:
         for product in products:
             daily, quarter = (
@@ -35,6 +37,19 @@ def provider_inputs(data_dir: Path | None, products=DEFAULT_PRODUCTS):
                 for period in ("daily", "15m")
             )
             yield product, daily, quarter
+        return
+
+    if provider == "tdx":
+        rename = {"Open": "open", "High": "high", "Low": "low", "Close": "close", "OpenInterest": "close_oi"}
+        d_start = (start - pd.Timedelta(days=550)).strftime("%Y-%m-%d") if start is not None else None
+        q_start = (start - pd.Timedelta(days=90)).strftime("%Y-%m-%d") if start is not None else None
+        end_str = end.strftime("%Y-%m-%d") if end is not None else None
+        for product in products:
+            daily = fetch_tdx_data(product + "0", "daily", start_date=d_start, end_date=end_str,
+                                   data_source="weighted", required_start_date=start.strftime("%Y-%m-%d") if start is not None else None)
+            quarter = fetch_tdx_data(product + "0", "15", start_date=q_start, end_date=end_str,
+                                     data_source="weighted", required_start_date=start.strftime("%Y-%m-%d") if start is not None else None)
+            yield product, daily.rename(columns=rename)[MARKET_COLUMNS], quarter.rename(columns=rename)[MARKET_COLUMNS]
         return
 
     from tqsdk import TqApi, TqAuth
@@ -65,6 +80,7 @@ def main():
     parser.add_argument("--start", type=pd.Timestamp, default=now.normalize().replace(month=1, day=1))
     parser.add_argument("--end", type=pd.Timestamp, default=now.normalize(), help="Inclusive Beijing calendar date")
     parser.add_argument("--products", nargs="+", choices=PRODUCTS, default=DEFAULT_PRODUCTS)
+    parser.add_argument("--provider", choices=("tqsdk", "tdx"), default="tqsdk")
     parser.add_argument("--data-dir", type=Path, help="Use saved TianQin input CSVs")
     parser.add_argument("--output-dir", required=True, type=Path)
     args = parser.parse_args()
@@ -75,12 +91,13 @@ def main():
 
     summary = []
     all_trades = []
-    for product, daily, quarter in provider_inputs(args.data_dir, dict.fromkeys(args.products)):
-        hourly, market_info = prepare(daily, quarter, product, start, cutoff)
+    for product, daily, quarter in provider_inputs(args.data_dir, dict.fromkeys(args.products), args.provider, start, args.end.normalize()):
+        hourly, market_info = prepare(daily, quarter, product, start, cutoff, strict_oi_match=(args.provider != "tdx"))
         trades, mark = replay(hourly)
         cooling = apply_weights(trades, mark, cooling_enabled=True)
+        prov_sym = tdx_symbol(product + "0", "weighted")[2] if args.provider == "tdx" else tq_symbol(product + "0", "weighted")
         result = {"product": product, "name": PRODUCTS[product],
-                  "provider_symbol": tq_symbol(product + "0", "weighted"),
+                  "provider_symbol": prov_sym,
                   **market_info, **metrics(trades, mark), **cooling}
         summary.append(result)
         all_trades.extend({"product": product, **trade} for trade in trades + ([mark] if mark is not None else []))

@@ -31,7 +31,8 @@ def validate_market(frame: pd.DataFrame, label: str) -> pd.DataFrame:
     return frame
 
 
-def aggregate_trading_hours(quarter: pd.DataFrame, product: str, cutoff: pd.Timestamp) -> pd.DataFrame:
+def aggregate_trading_hours(quarter: pd.DataFrame, product: str, cutoff: pd.Timestamp, *,
+                            execution_quarters: dict | None = None) -> pd.DataFrame:
     """Use the project's trading-hour boundaries with 15-minute source bars."""
     timestamps = quarter.index
     first, last = timestamps[0], timestamps[-1]
@@ -58,6 +59,10 @@ def aggregate_trading_hours(quarter: pd.DataFrame, product: str, cutoff: pd.Time
                 continue
             raise ValueError(f"{product} 在 {start} 的交易小时内存在 15m 数据缺口")
         window = values[locations]
+        if execution_quarters is not None:
+            execution_quarters[end] = tuple(
+                (timestamps[location], *values[location, :4]) for location in locations
+            )
         records.append((end, window[0, 0], window[:, 1].max(), window[:, 2].min(),
                         window[-1, 3], window[-1, 4]))
     if not covered.all():
@@ -114,6 +119,8 @@ def align_daily(hour_ends: pd.DatetimeIndex, daily_dates: pd.DatetimeIndex) -> n
 def prepare(
     daily_raw: pd.DataFrame, quarter_raw: pd.DataFrame, product: str,
     start: pd.Timestamp, cutoff: pd.Timestamp,
+    *, strict_oi_match: bool = True,
+    execution_quarters: dict | None = None,
 ) -> tuple[pd.DataFrame, dict]:
     daily = validate_market(daily_raw, f"{product} 日线")
     if not daily.index.equals(daily.index.normalize()):
@@ -121,7 +128,7 @@ def prepare(
     daily = daily.loc[daily.index + pd.Timedelta(hours=15) <= cutoff]
     quarter = validate_market(quarter_raw, f"{product} 15m")
     quarter = quarter.loc[quarter.index + pd.Timedelta(minutes=15) <= cutoff]
-    hourly = aggregate_trading_hours(quarter, product, cutoff)
+    hourly = aggregate_trading_hours(quarter, product, cutoff, execution_quarters=execution_quarters)
     sample = hourly.index >= start
     if not sample.any():
         raise ValueError(f"{product} 回测区间内无已完成 60m K 线")
@@ -143,7 +150,10 @@ def prepare(
         missing = required_day_ends[~required_day_ends.isin(hourly.index)]
         raise ValueError(f"{product} 缺少日盘 60m 行情 {missing[0]}")
     reconstructed_close = hourly.reindex(sample_daily.index + pd.Timedelta(hours=15))
-    if not np.allclose(reconstructed_close[["close", "close_oi"]], sample_daily[["close", "close_oi"]], rtol=0, atol=1e-8):
+    close_tol = 1e-8 if strict_oi_match else 0.02
+    if not np.allclose(reconstructed_close["close"], sample_daily["close"], rtol=0, atol=close_tol):
+        raise ValueError(f"{product} 的日线收盘价与聚合后的日盘收盘不一致")
+    if strict_oi_match and not np.allclose(reconstructed_close["close_oi"], sample_daily["close_oi"], rtol=0, atol=1e-8):
         raise ValueError(f"{product} 的日线收盘价/持仓与聚合后的日盘收盘不一致")
 
     hourly = hourly_indicators(hourly).loc[sample]

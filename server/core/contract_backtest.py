@@ -21,8 +21,8 @@ def contract_window(month):
 def contract_scope(symbol, month, market_type='futures', data_provider='tqsdk', data_source='main', *, end_date=None):
     if market_type != 'futures':
         raise ValueError('具体合约回测仅适用于期货')
-    if data_provider not in ('tqsdk', 'gm') or data_source != 'main':
-        raise ValueError('具体合约回测须使用天勤或掘金行情和具体合约口径')
+    if data_provider not in ('tqsdk', 'gm', 'tdx') or data_source != 'main':
+        raise ValueError('具体合约回测须使用天勤、掘金或通达信行情和具体合约口径')
     window = contract_window(month)
     match = re.fullmatch(r'([A-Za-z]+)(0|\d{4})', symbol)
     if not match or match[2] not in ('0', month):

@@ -9,4 +9,5 @@ uvicorn==0.54.0
 sqlalchemy==2.1.6
 pydantic==2.14.1
 tqsdk==3.10.4
+opentdx==0.2.4
 python-dotenv==1.2.4

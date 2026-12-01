@@ -42,7 +42,8 @@ class ScanBroker(SignalDelayBroker):
             if protective:
                 if not filled:
                     continue
-                trigger_bar = int(index.get_indexer([fill_time])[0]) + 1
+                trigger_time = order.info.get('fusion_bar_start', fill_time)
+                trigger_bar = int(index.get_indexer([trigger_time])[0]) + 1
                 signal_price = float(order.created.price)
             else:
                 trigger_bar = submitted_bar

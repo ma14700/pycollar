@@ -11,7 +11,7 @@ import {randomId} from '../../utils/randomId.js';
 import './BacktestNotes.css';
 
 const decimal=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:8});
-const providerNames={tqsdk:'天勤',gm:'掘金',akshare:'新浪'};
+const providerNames={tqsdk:'天勤',gm:'掘金',tdx:'通达信',akshare:'新浪'};
 const metrics=[['MA20','ma20'],['MA55','ma55'],['MA144','ma144'],['DIF','dif'],['DEA','dea'],['MACD','macd'],['DKX','dkx'],['MADKX','madkx']];
 
 export const noteNumber=value=>Number.isFinite(value) ? decimal.format(value) : '—';
