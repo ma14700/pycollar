@@ -1,412 +1,176 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Alert, Card, Form, InputNumber, Select, Button, Row, Col, message, Table, Modal, Tag, Switch, Space } from 'antd';
-import { PlayCircleOutlined, LineChartOutlined, ScanOutlined } from '@ant-design/icons';
-import axios from '../../utils/api.js';
-import ChartPanel from '../../components/ChartPanel';
-import DataProviderSelect from '../../components/DataProviderSelect';
-import DataSourceInfo from '../../components/DataSourceInfo';
-import PointExitInputs from '../../components/PointExitInputs';
-import { DEFAULT_FIXED_LOTS, defaultAnalysisSymbols } from '../../utils/tradingDefaults';
-import { getMA144ExitStrategy, ma144ExitStrategyOptions } from '../../utils/ma144ExitStrategies';
-import { tomorrowStrategyOptions, getTomorrowDetailRequest, buildScanDetailChart } from '../../utils/tomorrowStrategy';
+import React, { useEffect, useRef, useState } from 'react';
+import { Alert, Button, Card, Empty, Modal, Progress, Segmented, Select, Space, Tag, theme } from 'antd';
+import { ScanOutlined, LineChartOutlined } from '@ant-design/icons';
+import api from '../../utils/api';
+import ThemedChart from '../../components/ThemedChart';
+import { useTheme } from '../../context/ThemeContext';
+import { getChartPalette } from '../../utils/chartTheme';
+import { matches, age, dailyChart } from './scan';
+import './scan.css';
 
-const { Option } = Select;
-const price = value => Number.isFinite(value) ? value.toFixed(2) : '—';
-const periods = { daily: '日线', weekly: '周线', 60: '60分钟', 30: '30分钟', 15: '15分钟', 5: '5分钟' };
-const providers = { tqsdk: '天勤', gm: '掘金量化', tdx: '通达信直连', akshare: '原有行情' };
-const statusLabels = {
-    filled: ['success', '已模拟成交'], partial_fill: ['processing', '部分成交'],
-    pending: ['processing', '待成交'], margin: ['error', '保证金不足'],
-    rejected: ['error', '已拒绝'], canceled: ['default', '已取消'], expired: ['default', '已过期'],
-};
-const signalColumns = [
-    { title: '动作 / 状态', width: 192, render: (_, signal) => {
-        const [color, label] = statusLabels[signal.status];
-        return <Space size={4} wrap><strong>{signal.action}</strong><Tag color={color}>{label}</Tag></Space>;
-    } },
-    { title: '触发时间（K线）', width: 180, render: (_, signal) => <>
-        {signal.signal_time}<br /><small>{signal.offset === 1 ? '最新一根' : `前 ${signal.offset - 1} 根`}</small>
-    </> },
-    { title: '触发价', width: 105, render: (_, signal) => <>{price(signal.signal_price)} <small>{signal.trigger_basis}</small></> },
-    { title: '模拟成交', width: 174, render: (_, signal) => signal.fill_time ? <>{price(signal.fill_price)}<br /><small>{signal.fill_time}</small></> : '—' },
-];
+const groups = { recent: '近期交叉', macd: 'MACD', ma: 'MA20 / 55', both: '双交叉同向', hour: '60 分钟同向', channel: '20 日突破', all: '全部品种' };
+const sources = { tdx: '通达信', tqsdk: '天勤' };
+const keyNames = ['JM0','FU0','J0','I0','RB0','HC0','SC0','MA0','SA0','FG0','AU0','AG0','CU0','M0','P0','Y0'];
+const label = side => side > 0 ? '金叉' : side < 0 ? '死叉' : '持平';
+const when = n => n === 0 ? '当日' : n + ' 日前';
+const direction = side => side > 0 ? 'red' : side < 0 ? 'green' : 'default';
 
-const SymbolScan = () => {
-    const [loading, setLoading] = useState(false);
-    const [results, setResults] = useState([]);
-    const [scanConfig, setScanConfig] = useState(null);
-    const [signalsOnly, setSignalsOnly] = useState(false);
-    const [futuresList, setFuturesList] = useState([]);
-    const [stockList, setStockList] = useState([]);
-    const [form] = Form.useForm();
-    const [strategyType, setStrategyType] = useState('TrendFollowingStrategy');
-    const [detailVisible, setDetailVisible] = useState(false);
-    const [detailLoading, setDetailLoading] = useState(false);
-    const [detailResult, setDetailResult] = useState(null);
-    const [detailRecord, setDetailRecord] = useState(null);
-    const [currentDetailSymbol, setCurrentDetailSymbol] = useState(null);
-    const [detailError, setDetailError] = useState(null);
-    const detailRequestId = useRef(0);
-    const market = Form.useWatch('market_type', form) || 'futures';
-    const symbols = market === 'stock' ? stockList : futuresList;
-    const currentProvider = Form.useWatch('data_provider', form);
-    const defaults = tomorrowStrategyOptions.find(option => option.value === strategyType)?.defaults;
+function Signal({ event, days, title }) {
+  return <div className="trend-cell">
+    <small>{title}</small>
+    <div><Tag color={direction(event.side)}>{event.time ? label(event.side) : ['持平','多头','空头'][event.side === -1 ? 2 : event.side]}</Tag>
+      {event.age !== null && <span style={{fontWeight: event.age < days ? 700 : 400}}>{when(event.age)}</span>}
+    </div>
+    <small>{event.time || '历史内未见交叉'} {event.zone}</small>
+  </div>;
+}
 
-    useEffect(() => {
-        const controller = new AbortController();
-        const options = { signal: controller.signal };
-        axios.get('/api/symbols?market_type=futures', options).then(({ data }) => {
-            const entries = data.futures || [];
-            setFuturesList(entries);
-            if (form.getFieldValue('market_type') === 'futures' && !form.isFieldTouched('symbols')) {
-                form.setFieldsValue({ symbols: defaultAnalysisSymbols(entries) });
-            }
-        }).catch(error => { if (!axios.isCancel(error)) message.error('加载期货品种失败'); });
-        axios.get('/api/symbols?market_type=stock', options)
-            .then(({ data }) => setStockList(data.stocks || []))
-            .catch(error => { if (!axios.isCancel(error)) message.warning('加载股票品种失败'); });
-        return () => controller.abort();
-    }, [form]);
+function Hour({ row }) {
+  const h = row.hour;
+  return <div className="trend-cell">
+    <small>60 分钟</small>
+    {h ? <>
+      <div><Tag color={direction(h.side)}>{h.side > 0 ? '多头' : h.side < 0 ? '空头' : '持平'}</Tag>
+        {h.touches.length ? (h.side > 0 ? '回踩 ' : '反抽 ') + h.touches.join('/') : h.age === 0 ? '刚' + label(h.side) : '—'}
+      </div>
+      <small>{h.end.slice(5)} · {h.close}</small>
+    </> : <span title={row.hourError}>小时线缺失</span>}
+  </div>;
+}
 
-    const handleMarketChange = val => {
-        form.setFieldsValue({
-            symbols: val === 'futures' ? defaultAnalysisSymbols(futuresList, 0) : [],
-            data_provider: val === 'stock' ? 'akshare' : 'tqsdk', data_source: 'main',
-        });
-    };
+function Detail({ row, days, onClose }) {
+  const { isDark } = useTheme();
+  const h = row.hour;
+  return <Modal open onCancel={onClose} width={900} title={row.name + ' · 加权指数'} footer={null}>
+    <Space wrap size={18}>
+      <Signal title="日线 MACD" event={row.macd} days={days} />
+      <Signal title="日线 MA20 / 55" event={row.ma} days={days} />
+      <Hour row={row} />
+    </Space>
+    <ThemedChart height={454} option={dailyChart(row, getChartPalette(isDark))} />
+    <p>截至 {row.day} · 日收 {row.close} · 最近 90 根以内日线，虚线标记图内最近一次交叉。</p>
+    {row.channel && <p>{row.channel.time} 收盘{row.channel.side > 0 ? '突破前 20 日高点' : '跌破前 20 日低点'}</p>}
+    {h ? <p>60 分钟 MA20 {h.fast} / MA55 {h.slow} · {h.time ? h.time + ' ' + label(h.side) : '近期未见交叉'}</p>
+      : <Alert type="warning" message={row.hourError} />}
+    <Button type="primary" icon={<LineChartOutlined />} href={'/year-cross?symbol=' + row.symbol + '&provider=' + row.provider} target="_blank">查看 60 分钟回测图形</Button>
+  </Modal>;
+}
 
-    const onFinish = async values => {
-        setLoading(true);
+export default function SymbolScan() {
+  const { token } = theme.useToken();
+  const [symbols,setSymbols] = useState([]);
+  const [selection,setSelection] = useState([]);
+  const [provider,setProvider] = useState('tdx');
+  const [days,setDays] = useState(5);
+  const [group,setGroup] = useState('recent');
+  const [side,setSide] = useState(0);
+  const [rows,setRows] = useState([]);
+  const [loading,setLoading] = useState(false);
+  const [loadError,setLoadError] = useState(false);
+  const [query,setQuery] = useState('');
+  const [detail,setDetail] = useState(null);
+  const [total,setTotal] = useState(0);
+  const active = useRef(null);
+
+  useEffect(() => {
+    const ctl = new AbortController();
+    api.get('/api/symbols?market_type=futures',{signal:ctl.signal}).then(({data}) => {
+      const list = data.futures;
+      if (!list.length) throw Error();
+      setSymbols(list);
+      setSelection(list.map(s => s.code));
+    }).catch(() => { if (!ctl.signal.aborted) setLoadError(true); });
+    return () => { ctl.abort(); active.current?.abort(); };
+  }, []);
+
+  const failures = rows.filter(r => r.error || r.hourError);
+  const ok = rows.filter(r => !r.error);
+  const shown = ok.filter(r => matches(r,group,days,side) && (r.name+' '+r.symbol).toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a,b) => age(a,group)-age(b,group) || a.symbol.localeCompare(b.symbol));
+  const latest = ok.reduce((s,r) => r.day > s ? r.day : s,'');
+  const reset = () => { setRows([]); setTotal(0); setDetail(null); };
+
+  async function scan(retry = false) {
+    if (active.current) return;
+    const ctl = new AbortController();
+    active.current = ctl;
+    const codes = retry ? failures.map(r => r.symbol) : selection;
+    const queue = symbols.filter(s => codes.includes(s.code)).sort((a,b) =>
+      Number(keyNames.includes(b.code)) - Number(keyNames.includes(a.code)));
+    setRows(retry ? rows.filter(r => !codes.includes(r.symbol)) : []);
+    setTotal(selection.length);
+    setLoading(true);
+    async function worker() {
+      while (queue.length && !ctl.signal.aborted) {
+        const {code:symbol,name} = queue.shift();
+        let result;
         try {
-            const { symbols, period, market_type, strategy_name, scan_window, data_provider, data_source, synthesize_60, ...params } = values;
-            const strategy = tomorrowStrategyOptions.find(option => option.value === strategy_name);
-            const strategyParams = { fixed_size: DEFAULT_FIXED_LOTS, margin_rate: 0.12, ...strategy?.defaults };
-            for (const key of [...Object.keys(strategy?.defaults || {}), 'entry_delay_bars', 'exit_delay_bars']) {
-                if (params[key] != null) strategyParams[key] = params[key];
-            }
-            Object.assign(strategyParams, getMA144ExitStrategy(strategy_name)?.defaults);
-            const payload = {
-                symbols, period, market_type, strategy_name, scan_window, data_provider,
-                data_source: market_type === 'futures' && data_provider !== 'akshare' ? data_source : 'main',
-                synthesize_60: period === '60' && synthesize_60, strategy_params: strategyParams,
-            };
-            const { data } = await axios.post('/api/strategy/scan', payload);
-            const rows = data.results || [];
-            setResults(rows);
-            setScanConfig(payload);
-            setSignalsOnly(false);
-            const incomplete = rows.filter(row => row.status !== 'ok').length;
-            if (incomplete) message.warning(`扫描完成，${incomplete} 个品种失败或历史不足`);
-            else message.success('扫描完成');
-        } catch (err) {
-            const detail = err.response?.data?.detail;
-            message.error('扫描失败：' + (typeof detail === 'string' ? detail : err.message));
-        } finally {
-            setLoading(false);
+          const { data } = await api.get('/api/strategy/trend-scan', {
+            params: {symbol,provider}, signal: ctl.signal, timeout: 55000,
+          });
+          result = data;
+        } catch (e) {
+          const msg = e.response?.data?.detail;
+          result = {error: typeof msg === 'string' ? msg : '请求超时或行情不可用'};
         }
-    };
-
-    const showDetail = async record => {
-        const requestId = ++detailRequestId.current;
-        setDetailVisible(true);
-        setDetailLoading(true);
-        setCurrentDetailSymbol(record.symbol);
-        setDetailRecord(record);
-        setDetailResult(null);
-        setDetailError(null);
-        try {
-            const { data } = await axios.post('/api/strategy/detail', getTomorrowDetailRequest(record));
-            if (requestId === detailRequestId.current) {
-                setDetailResult(buildScanDetailChart(data, record, scanConfig?.scan_window));
-            }
-        } catch (err) {
-            if (requestId === detailRequestId.current) setDetailError(err.response?.data?.detail || err.message);
-        } finally {
-            if (requestId === detailRequestId.current) setDetailLoading(false);
-        }
-    };
-
-    const signalCount = results.filter(row => row.raw_signals?.length).length;
-    const failedCount = results.filter(row => row.status === 'error').length;
-    const insufficientCount = results.filter(row => row.status === 'insufficient_history').length;
-    const okSignalCount = results.filter(row => row.status === 'ok' && row.raw_signals?.length).length;
-    const okQuietCount = results.filter(row => row.status === 'ok' && !row.raw_signals?.length).length;
-    const latestTime = row => row.raw_signals?.[0]?.signal_time || '';
-    const visibleRows = results
-        .filter(row => !signalsOnly || row.raw_signals?.length)
-        .sort((first, second) => latestTime(second).localeCompare(latestTime(first)));
-    const latestColumns = signalColumns.map(column => ({
-        ...column, render: (_, row) => row.raw_signals?.length ? column.render(null, row.raw_signals[0]) : '—',
-    }));
-    const columns = [
-        { title: '品种', dataIndex: 'symbol', width: 130, render: symbol => {
-            const item = futuresList.find(entry => entry.code === symbol) || stockList.find(entry => entry.code === symbol);
-            return <><strong>{item?.name || symbol}</strong>{item && <><br /><small>{symbol}</small></>}</>;
-        } },
-        { title: '扫描状态', width: 150, render: (_, row) => {
-            if (row.status === 'error') return <><Tag color="error">扫描失败</Tag><div>{row.error}</div></>;
-            if (row.status === 'insufficient_history') return <><Tag color="warning">历史不足</Tag>
-                <div>{row.error || `可判断 ${row.available_bars} 根 / 请求 ${scanConfig.scan_window} 根`}</div></>;
-            return row.raw_signals?.length ? <Tag color="blue">{row.raw_signals.length} 条信号</Tag> : <Tag>无信号</Tag>;
-        } },
-        ...latestColumns,
-        { title: '最新K线收盘价', width: 165, render: (_, row) => <>{price(row.current_price)}
-            {row.data_info?.coverage_verified === false && <Tag color="warning">行情尾部未确认</Tag>}
-            {row.data_info?.end && <><br /><small>{row.data_info.end}</small></>}</> },
-        { title: '操作', width: 80, fixed: 'right', render: (_, row) => <Button type="link" size="small"
-            disabled={!row.analysis_request} icon={<LineChartOutlined />} onClick={() => showDetail(row)}>详情</Button> },
-    ];
-
-    return (
-        <div style={{ padding: '20px 24px' }}>
-            <Row gutter={[20, 20]} align="top">
-                <Col xs={24} xl={6} style={{ minWidth: 0 }}>
-                    <Card className="analysis-card" title={<span><ScanOutlined style={{ color: 'var(--brand)', marginRight: 6 }} />扫描配置</span>} variant="borderless">
-                        <Form form={form} layout="vertical" onFinish={onFinish} disabled={loading} initialValues={{
-                            market_type: 'futures', period: 'daily', strategy_name: 'TrendFollowingStrategy',
-                            data_provider: 'tqsdk', data_source: 'main', scan_window: 5,
-                            fast_period: 10, slow_period: 30, entry_delay_bars: 0, exit_delay_bars: 0,
-                        }}>
-                            <Form.Item name="market_type" label="市场类型">
-                                <Select onChange={handleMarketChange}>
-                                    <Option value="futures">期货</Option>
-                                    <Option value="stock">股票</Option>
-                                </Select>
-                            </Form.Item>
-
-                            <DataProviderSelect form={form} />
-                            {market === 'futures' && currentProvider !== 'akshare' && (
-                                <Form.Item name="data_source" label="合约口径">
-                                    <Select options={[{ value: 'main', label: '主力连续' }, { value: 'weighted', label: '加权指数' }]} />
-                                </Form.Item>
-                            )}
-
-                            <Form.Item
-                                name="symbols"
-                                label="交易品种 (多选)"
-                                rules={[{ required: true, message: '请选择品种' }]}
-                            >
-                                <Select
-                                    mode="multiple"
-                                    placeholder="选择品种"
-                                    allowClear
-                                    maxTagCount="responsive"
-                                    style={{ width: '100%' }}
-                                    showSearch
-                                    filterOption={(input, option) => {
-                                        const children = option.children ? option.children.toString().toLowerCase() : '';
-                                        const value = option.value ? option.value.toString().toLowerCase() : '';
-                                        const inputLower = input.toLowerCase();
-                                        return children.includes(inputLower) || value.includes(inputLower);
-                                    }}
-                                >
-                                    {symbols.map(s => (
-                                        <Option key={s.code} value={s.code}>{s.name}</Option>
-                                    ))}
-                                </Select>
-                            </Form.Item>
-
-                            <Form.Item name="strategy_name" label="策略选择">
-                                <Select onChange={(val) => {
-                                    setStrategyType(val);
-                                    form.setFieldsValue(tomorrowStrategyOptions.find(option => option.value === val)?.defaults || {});
-                                }}>
-                                    <Option value="MA55BreakoutStrategy">MA55突破+背离离场</Option>
-                                    <Option value="MA55TouchExitStrategy">MA55突破+触碰平仓</Option>
-                                    <Option value="MA20MA55CrossoverStrategy">20/55双均线交叉(多空)</Option>
-                                    <Option value="MA20MA55PointExitStrategy">20/55双均线交叉(多空平仓点数)</Option>
-                                    <Option value="MA20MA55LongOnlyStrategy">20/55双均线交叉多（只做多）</Option>
-                                    <Option value="MA20MA55ShortOnlyStrategy">20/55双均线交叉空（只做空）</Option>
-                                    {ma144ExitStrategyOptions.map(option => <Option key={option.value} value={option.value}>{option.label}</Option>)}
-                                    <Option value="MA20MA55RiskRewardStrategy">20/55双均线+盈亏比优化</Option>
-                                    <Option value="StockMA20MA55LongOnlyStrategy">20/55双均线多头(股票)</Option>
-                                    <Option value="MA20MA55PartialTakeProfitStrategy">20/55双均线+盈利平半仓</Option>
-                                    <Option value="DualMAFixedTPSLStrategy">20/55双均线+固定止盈止损</Option>
-                                    <Option value="DKXStrategy">DKX多空线策略</Option>
-                                    <Option value="DKXPartialTakeProfitStrategy">DKX多空线+盈利平半仓</Option>
-                                    <Option value="DKXFixedTPSLStrategy">DKX多空线+固定止盈止损</Option>
-                                    <Option value="TrendFollowingStrategy">双均线趋势跟踪</Option>
-                                </Select>
-                            </Form.Item>
-
-                            <Form.Item name="period" label="K线周期">
-                                <Select>
-                                    <Option value="daily">日线</Option>
-                                    <Option value="weekly">周线</Option>
-                                    <Option value="60">60分钟</Option>
-                                    <Option value="30">30分钟</Option>
-                                    <Option value="15">15分钟</Option>
-                                    <Option value="5">5分钟</Option>
-                                </Select>
-                            </Form.Item>
-
-                            <Form.Item
-                                name="scan_window"
-                                label="扫描K线数 (N)"
-                                tooltip="按触发时所在 K 线筛选开仓、反手、加减仓和平仓；成交可能在后续 K 线。"
-                                rules={[
-                                    { required: true, message: '请输入扫描根数' },
-                                    { type: 'integer', min: 1, max: 10000, message: '请输入 1 到 10000 的整数' }
-                                ]}
-                            >
-                                <InputNumber min={1} max={10000} precision={0} style={{ width: '100%' }} />
-                            </Form.Item>
-
-                            {strategyType === 'MA20MA55PointExitStrategy' && <PointExitInputs />}
-                            {getMA144ExitStrategy(strategyType) ? (
-                                <p>{getMA144ExitStrategy(strategyType).reverses ? '固定 MA20 / MA144，金叉平空开多、死叉平多开空，按固定手数反手。' : '固定 MA20 / MA144，反向交叉离场，不加仓、不直接反手。'}</p>
-                            ) : defaults?.fast_period ? (
-                                <>
-                                    <Row gutter={16}>
-                                        <Col span={12}>
-                                            <Form.Item name="fast_period" label="快线">
-                                                <InputNumber min={1} precision={0} style={{ width: '100%' }} />
-                                            </Form.Item>
-                                        </Col>
-                                        <Col span={12}>
-                                            <Form.Item name="slow_period" label="慢线">
-                                                <InputNumber min={1} precision={0} style={{ width: '100%' }} />
-                                            </Form.Item>
-                                        </Col>
-                                    </Row>
-                                </>
-                            ) : defaults?.dkx_period ? (
-                                <Row gutter={16}>
-                                    <Col span={12}>
-                                        <Form.Item name="dkx_period" label="DKX周期" initialValue={20}>
-                                            <InputNumber min={1} precision={0} style={{ width: '100%' }} />
-                                        </Form.Item>
-                                    </Col>
-                                    <Col span={12}>
-                                        <Form.Item name="dkx_ma_period" label="均线周期" initialValue={10}>
-                                            <InputNumber min={1} precision={0} style={{ width: '100%' }} />
-                                        </Form.Item>
-                                    </Col>
-                                </Row>
-                            ) : (
-                                <Form.Item name="ma_period" label="MA周期" initialValue={55}>
-                                    <InputNumber min={1} precision={0} style={{ width: '100%' }} />
-                                </Form.Item>
-                            )}
-                            <Row gutter={12}>
-                                {[['entry_delay_bars', '开仓 K 线'], ['exit_delay_bars', '平仓 K 线']].map(([name, label]) => (
-                                    <Col span={12} key={name}>
-                                        <Form.Item name={name} label={label} tooltip="0 表示下一根开盘；正整数表示触发后第 N 根开盘">
-                                            <InputNumber min={0} precision={0} style={{ width: '100%' }} />
-                                        </Form.Item>
-                                    </Col>
-                                ))}
-                            </Row>
-
-                            <Form.Item style={{ marginBottom: 0 }}>
-                                <Button type="primary" htmlType="submit" loading={loading} block size="large" icon={<PlayCircleOutlined />}>
-                                    开始扫描
-                                </Button>
-                            </Form.Item>
-                        </Form>
-                    </Card>
-                </Col>
-
-                <Col xs={24} xl={18} style={{ minWidth: 0 }}>
-                    <Card className="analysis-card" title="多品种信号扫描结果" variant="borderless"
-                        extra={scanConfig && <Space size={8}><Switch checked={signalsOnly} onChange={setSignalsOnly} size="small" aria-label="只看有信号" /><span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>只看有信号</span></Space>}>
-                        {scanConfig && (
-                            <div style={{ marginBottom: 16 }}>
-                                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 12 }}>
-                                    {tomorrowStrategyOptions.find(option => option.value === scanConfig.strategy_name)?.label}
-                                    {' · '}{periods[scanConfig.period]}{' · '}{providers[scanConfig.data_provider]}
-                                    {scanConfig.market_type === 'futures' && (scanConfig.data_source === 'weighted' ? ' / 加权指数' : ' / 主力连续')}
-                                    {scanConfig.synthesize_60 && ' · 交易时段合成'}{' · '}最近 {scanConfig.scan_window} 根
-                                </div>
-                                <div className="visual-summary-strip">
-                                    <div className={`visual-summary-pill clickable ${!signalsOnly ? 'active' : ''}`} onClick={() => setSignalsOnly(false)}>
-                                        <span>扫描总品种</span>
-                                        <strong>{results.length}</strong>
-                                    </div>
-                                    <div className={`visual-summary-pill clickable ${signalsOnly ? 'active' : ''}`} onClick={() => setSignalsOnly(true)}>
-                                        <span>触发信号品种</span>
-                                        <strong style={{ color: 'var(--brand)' }}>{signalCount}</strong>
-                                    </div>
-                                    <div className="visual-summary-pill">
-                                        <span>历史不足</span>
-                                        <strong style={{ color: 'var(--warn)' }}>{insufficientCount}</strong>
-                                    </div>
-                                    <div className="visual-summary-pill">
-                                        <span>扫描失败</span>
-                                        <strong style={{ color: failedCount ? 'var(--up)' : 'var(--text-muted)' }}>{failedCount}</strong>
-                                    </div>
-                                </div>
-                                {results.length > 0 && (
-                                    <div className="visual-ratio-bar" aria-label="扫描结果分布条">
-                                        <span title={`正常有信号 ${okSignalCount} 个`} style={{ width: `${(okSignalCount / results.length) * 100}%`, background: 'var(--brand)' }} />
-                                        <span title={`正常无信号 ${okQuietCount} 个`} style={{ width: `${(okQuietCount / results.length) * 100}%`, background: 'var(--border-default)' }} />
-                                        <span title={`历史不足 ${insufficientCount} 个`} style={{ width: `${(insufficientCount / results.length) * 100}%`, background: 'var(--warn)' }} />
-                                        <span title={`失败 ${failedCount} 个`} style={{ width: `${(failedCount / results.length) * 100}%`, background: 'var(--up)' }} />
-                                    </div>
-                                )}
-                            </div>
-                        )}
-                        <Table
-                            className="analysis-table"
-                            columns={columns}
-                            dataSource={visibleRows}
-                            rowKey="symbol"
-                            loading={loading}
-                            size="small"
-                            scroll={{ x: 1240 }}
-                            pagination={{ defaultPageSize: 15, showSizeChanger: true, pageSizeOptions: [15, 30, 60] }}
-                            locale={{ emptyText: !scanConfig ? '选择品种和策略后开始扫描' : '没有符合筛选条件的结果' }}
-                            expandable={{
-                                rowExpandable: row => row.raw_signals?.length > 1,
-                                expandedRowRender: row => <Table size="small" columns={signalColumns} rowKey="ref"
-                                    dataSource={row.raw_signals} pagination={false} />,
-                            }}
-                        />
-                    </Card>
-                </Col>
-            </Row>
-
-            <Modal
-                title={`策略详情 - ${currentDetailSymbol}`}
-                open={detailVisible}
-                onCancel={() => { detailRequestId.current += 1; setDetailVisible(false); }}
-                width="min(1100px, 96vw)"
-                footer={null}
-                style={{ top: 20 }}
-            >
-                {detailLoading ? (
-                    <div style={{ textAlign: 'center', padding: '50px' }}>加载中...</div>
-                ) : detailError ? <Alert type="error" showIcon message="加载详情失败" description={detailError} />
-                    : detailResult && <>
-                        <Space direction="vertical" size={12} style={{ width: '100%' }}>
-                            <DataSourceInfo info={detailResult.data_info} />
-                            <Alert
-                                type="info"
-                                showIcon
-                                message={`扫描窗口：最近 ${scanConfig?.scan_window ?? '—'} 根 K 线 · 命中 ${detailRecord?.raw_signals?.length || 0} 条信号 · 当前持仓 ${detailResult.position_state?.direction || '空仓'}${detailResult.position_state?.size ? ` ${Math.abs(detailResult.position_state.size)} 手` : ''}`}
-                                description="K 线图默认聚焦扫描窗口及均线预热背景，仅标注窗口内信号与待成交提示；底层仍完整计算历史均线与持仓延续状态。可在图表右上角切换「全部区间」查看完整走势。"
-                            />
-                            <ChartPanel
-                                results={detailResult}
-                                chartType="kline"
-                                height={600}
-                                visibleBars={Math.max(120, (scanConfig?.scan_window || 20) + 60)}
-                            />
-                            {detailRecord?.raw_signals?.length > 0 && (
-                                <Table
-                                    size="small"
-                                    className="analysis-table"
-                                    columns={signalColumns}
-                                    rowKey="ref"
-                                    dataSource={detailRecord.raw_signals}
-                                    pagination={false}
-                                />
-                            )}
-                        </Space>
-                    </>}
-            </Modal>
-        </div>
-    );
-};
-
-export default SymbolScan;
+        if (!ctl.signal.aborted) setRows(old => [...old,{ ...result, symbol, name, provider }]);
+      }
+    }
+    await Promise.all(Array.from({length:provider === 'tdx' ? 3 : 1},worker));
+    if (active.current === ctl) { active.current=null; setLoading(false); }
+  }
+  const pick = codes => { setSelection(codes); reset(); };
+  return <div className="trend-page" style={{'--border':token.colorBorderSecondary,'--muted':token.colorTextSecondary,
+    '--surface':token.colorBgContainer,'--accent':token.colorPrimary,'--tint':token.colorPrimaryBg}}>
+    <Card size="small" title="品种扫描" extra={<Tag color="blue">加权指数 · 已收盘</Tag>}>
+      <Space wrap>
+        <Select mode="multiple" aria-label="扫描品种" maxTagCount={1} optionFilterProp="search" allowClear
+          style={{width:220}} placeholder="搜索品种" disabled={loading} value={selection} onChange={pick}
+          options={symbols.map(s=>({label:s.name,value:s.code,search:s.name+" "+s.code}))} />
+        <Button disabled={loading} onClick={()=>pick(symbols.map(s=>s.code))}>全选</Button>
+        <Button disabled={loading} onClick={()=>pick(keyNames.filter(k=>symbols.some(s=>s.code===k)))}>常用品种</Button>
+        <Select aria-label="行情源" value={provider} disabled={loading} onChange={p=>{setProvider(p);reset();}}
+          options={Object.entries(sources).map(([value,label])=>({value,label}))} />
+        {loading ? <Button danger onClick={()=>{active.current?.abort();active.current=null;setLoading(false);}}>停止扫描</Button>
+          : <Button type="primary" disabled={!selection.length} icon={<ScanOutlined />} onClick={()=>scan()}>开始扫描 · {selection.length}</Button>}
+      </Space>
+      {loadError && <Alert type="error" message="品种列表加载失败，请刷新页面" />}
+      {!!total && <div className="trend-progress">
+        <span>{loading ? '扫描中' : rows.length < total ? '已停止' : '已完成'} {rows.length}/{total} · 日线可用 {ok.length}</span>
+        <Progress percent={Math.round(100*rows.length/total)} size="small" showInfo={false} />
+      </div>}
+      {!!failures.length && <details>
+        <summary>行情不完整 {failures.length} 个，展开查看</summary>
+        {failures.map(r=><div key={r.symbol}>{r.name} · {r.error || r.hourError}</div>)}
+        <Button disabled={loading} onClick={()=>scan(true)}>重试缺失品种</Button>
+      </details>}
+    </Card>
+    <div className="trend-results">
+      <Space wrap style={{justifyContent:'space-between',display:'flex'}}>
+        <Segmented value={days} onChange={setDays} options={[1,3,5,10].map(n=>({value:n,label:n===1?'当日':'近 '+n+' 日'}))} />
+        <Segmented value={side} onChange={setSide} options={[{label:'双向',value:0},{label:'看多',value:1},{label:'看空',value:-1}]} />
+      </Space>
+      <div className="trend-groups">{Object.entries(groups).map(([id,name])=>
+        <button key={id} aria-pressed={group===id} onClick={()=>setGroup(id)}>{name} <b>{ok.filter(r=>matches(r,id,days,side)).length}</b></button>)}</div>
+      <div className="trend-meta">
+        <input type="search" placeholder="筛选名称或代码" value={query} onChange={e=>setQuery(e.target.value)} />
+        <span>{shown.length} 个品种 {latest && ' · 最新日线 '+latest}</span>
+      </div>
+      <details><summary>查看筛选口径</summary>
+        <p>按各品种最后收盘日倒数交易日，当日计入。日线 MACD 使用 DIF / DEA（12、26、9），零轴位置取交叉确认日。均线按 MA20 和 MA55，触线不算反向穿越。</p>
+        <p>近期交叉取两种指标最近一次交叉的并集。双交叉要求两种交叉均在窗口内且同向。60 分钟同向要求至少一种近期日线交叉和当前小时均线同向。20 日突破按收盘超出前 20 日高低点判断。全部品种按任一日线指标当前方向筛选。</p>
+        <p>60 分钟由 15 分钟线按交易时段合成。回踩或反抽指最近一根小时线触及上一根 MA20 或 MA55，前后收盘都在趋势一侧。时间为北京收盘时间。</p>
+      </details>
+      {!shown.length && <Empty description={!total?'选择品种开始扫描':loading?'正在读取行情…':'当前筛选无结果，请切换时间窗口或查看全部品种'} />}
+      {shown.map(row=><div className="trend-row" key={row.symbol}>
+        <div><strong>{row.name}</strong><small style={{color:row.day<latest?token.colorWarning:undefined}}>{row.day} · {row.close}</small>
+          {row.channel?.age < days && <Tag color={direction(row.channel.side)}>20 日{row.channel.side>0?'突破':'跌破'} · {when(row.channel.age)}</Tag>}</div>
+        <Signal title="日线 MACD" event={row.macd} days={days} />
+        <Signal title="日线 MA20 / 55" event={row.ma} days={days} />
+        <Hour row={row} />
+        <Button size="small" onClick={()=>setDetail(row)}>看图</Button>
+      </div>)}
+    </div>
+    {detail && <Detail row={detail} days={days} onClose={()=>setDetail(null)} />}
+  </div>;
+}

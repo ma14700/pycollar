@@ -1,0 +1,337 @@
+.dtf-page {
+  container: dtf / inline-size;
+  display: grid;
+  gap: 20px;
+  width: min(100%, 1480px);
+  margin-inline: auto;
+  padding: clamp(14px, 2.5vw, 30px);
+  color: var(--text-primary);
+}
+
+.dtf-page :is(h1, h2, h3, h4, p, dl, dd) {
+  margin: 0;
+}
+
+.dtf-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.dtf-header-icon {
+  display: grid;
+  flex: 0 0 50px;
+  height: 50px;
+  place-items: center;
+  border: 1px solid var(--border-accent);
+  border-radius: 14px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 22px;
+}
+
+.dtf-header h1 {
+  font-size: clamp(20px, 2.8cqi, 29px);
+  line-height: 1.18;
+  font-weight: 750;
+}
+
+.dtf-header p {
+  margin-top: 5px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.dtf-config-card .ant-card-body {
+  padding: 16px 20px 14px;
+}
+
+.dtf-config-card .ant-form-item {
+  margin-bottom: 0;
+  min-width: 0;
+}
+
+.dtf-config-card .ant-form-item-label {
+  padding-bottom: 4px;
+}
+
+.dtf-config-card .ant-form-item-label label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.dtf-config-head,
+.dtf-results-head,
+.dtf-chart-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.dtf-page h2 {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.dtf-page h3 {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.dtf-grid-main {
+  display: grid;
+  gap: 12px 14px;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  margin-top: 12px;
+}
+
+.dtf-grid-main .dtf-date-field {
+  grid-column: span 2;
+}
+
+.dtf-grid-main .ant-picker {
+  width: 100%;
+}
+
+.dtf-advanced {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: var(--bg-surface-2);
+}
+
+.dtf-advanced summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  user-select: none;
+}
+
+.dtf-grid-params {
+  display: grid;
+  gap: 10px 14px;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  margin-top: 10px;
+}
+
+.dtf-switch-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 22px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.dtf-switch-row .ant-form-item {
+  display: flex;
+  align-items: center;
+}
+
+.dtf-preset-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.dtf-preset-row > span {
+  padding-right: 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.dtf-preset-row .ant-btn {
+  background: var(--bg-surface-2);
+  border-radius: 6px;
+}
+
+.dtf-run-alert {
+  margin-top: 12px;
+}
+
+.dtf-results {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+}
+
+.dtf-results-head h2 b {
+  display: inline-block;
+  margin-left: 7px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 12px;
+  font-weight: 700;
+  vertical-align: 2px;
+}
+
+.dtf-results-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: center;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.dtf-metrics {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.dtf-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 11px 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dtf-metric dt,
+.dtf-metric small {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.dtf-metric dd {
+  font-size: clamp(17px, 1.9cqi, 24px);
+  font-weight: 750;
+  line-height: 1.18;
+  overflow-wrap: anywhere;
+}
+
+.dtf-pos {
+  color: var(--up);
+}
+
+.dtf-neg {
+  color: var(--down);
+}
+
+.dtf-workspace {
+  overflow: clip;
+  scroll-margin-top: 12px;
+  min-width: 0;
+  padding: 0 15px 15px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--bg-surface);
+}
+
+.dtf-workspace .ant-tabs-nav {
+  margin-bottom: 12px;
+}
+
+.dtf-workspace .ant-tabs-tab {
+  padding-block: 12px;
+}
+
+.dtf-pane-stack {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.dtf-chart-box {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  padding: 8px 4px 6px;
+  background: var(--bg-surface);
+}
+
+.dtf-kline-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.dtf-kline-title {
+  padding: 4px 12px 6px;
+  font-size: 14px;
+}
+
+.dtf-kline-note {
+  padding-inline: 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.dtf-inspector {
+  display: grid;
+  align-self: start;
+  gap: 10px;
+  padding: 12px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dtf-inspector dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+  gap: 8px 10px;
+}
+
+.dtf-inspector dt {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.dtf-inspector dd {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.dtf-dual-tables {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.dtf-section-note {
+  color: var(--text-secondary);
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+
+.dtf-empty-card {
+  border-radius: 12px;
+}
+
+@container dtf (max-width: 1120px) {
+  .dtf-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container dtf (max-width: 960px) {
+  .dtf-kline-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container dtf (max-width: 640px) {
+  .dtf-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dtf-grid-main .dtf-date-field {
+    grid-column: span 1;
+  }
+}

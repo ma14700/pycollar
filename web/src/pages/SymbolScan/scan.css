@@ -1,0 +1,34 @@
+.trend-page { container-type:inline-size; display:grid; grid-template-columns:minmax(0,1fr); gap:14px; min-width:0 }
+.trend-progress,.trend-meta,.trend-groups { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:14px }
+.trend-progress .ant-progress { flex:1; min-width:90px }
+.trend-results { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:16px; font-size:14px }
+.trend-groups button,.trend-meta input { padding:7px 10px; font:inherit; background:transparent; color:inherit; border:1px solid var(--border); border-radius:6px }
+.trend-groups button { cursor:pointer }
+.trend-groups b { margin-left:4px; font-variant-numeric:tabular-nums }
+.trend-groups button:hover,.trend-groups button[aria-pressed=true] { color:var(--accent); background:var(--tint); border-color:var(--accent) }
+.trend-meta { justify-content:space-between; color:var(--muted); font-size:13px }
+.trend-meta input { width:180px; max-width:100% }
+.trend-page details { margin:10px 0; line-height:1.8; color:var(--muted); font-size:13px }
+.trend-page summary { cursor:pointer }
+.trend-row { display:grid; position:relative; grid-template-columns:1.15fr 1fr 1fr 1.2fr auto; gap:12px; align-items:center; border-top:1px solid var(--border); padding:14px 0; font-variant-numeric:tabular-nums }
+.trend-row strong { font-size:16px }
+.trend-row small,.trend-cell small { display:block; font-size:12px; color:var(--muted,inherit); line-height:1.9 }
+.trend-cell { line-height:1.8 }
+@container (max-width:810px) {
+  .trend-row { grid-template-columns:1fr 1fr; align-items:start }
+  .trend-row > button { position:absolute; right:0; top:12px }
+  .trend-row > div:first-child { grid-column:1/-1; padding-right:55px }
+  .trend-row > div:nth-child(4) { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; gap:5px }
+}
+@container (max-width:420px) {
+  .trend-results { padding:10px }
+  .trend-row { gap:6px }
+  .trend-results .ant-segmented-item-label { padding-inline:6px }
+  .trend-row .ant-tag { margin-inline-end:3px }
+  .trend-groups button { padding:5px; font-size:13px }
+}
+@container (max-width:285px) {
+  .trend-row { grid-template-columns:1fr }
+  .trend-results .ant-segmented-item-label { padding-inline:3px; font-size:12px }
+  .trend-page .ant-select-multiple { max-width:calc(100cqi - 28px) }
+}

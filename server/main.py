@@ -29,6 +29,8 @@ from core.futures_fundamentals import fetch_futures_fundamentals
 from core.market_cache import MarketCache, ResourceValue
 from core.candle_compare import compare_market_candles
 from core.cross_probability import market_cross_probability
+from core.year_cross import year_cross
+from core.trend_scan import scan_index
 from core.simulated_market import load_replay_market, load_replay_daily
 from core.simulation_history import save_snapshot, SnapshotConflict, simulation_page, summarize as simulation_summary
 from core.recent_news import get_recent_news
@@ -36,6 +38,7 @@ from core.jin10_mcp import status as jin10_mcp_status
 from core.market_quotes import get_market_quotes
 from core.a_grade_backtest import run_a_grade_backtest
 from core.keep_simple_v2_report import run_keep_simple_v2_backtest
+from core.dual_tf_cross_backtest import MAX_LOTS as DUAL_TF_MAX_LOTS, run_dual_tf_cross_backtest
 from sqlalchemy.orm import Session
 from dependencies import get_db
 from routers.backtest import router as backtest_router
@@ -516,6 +519,21 @@ def strategy_detail(request: StrategyDetailRequest):
     return result
 
 
+@app.get('/api/strategy/trend-scan')
+def trend_scan(symbol: str = Query(pattern=r'^[A-Z]{1,6}0$'),
+               provider: Literal['tdx', 'tqsdk'] = 'tdx'):
+    if symbol[:-1] not in FUTURES_MULTIPLIERS:
+        raise HTTPException(status_code=400, detail='不支持该期货品种')
+    try:
+        return scan_index(symbol, provider)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    except ConnectionError:
+        raise HTTPException(status_code=503, detail='行情连接失败，请重试或切换行情源') from None
+    except Exception:
+        raise internal_error('趋势扫描失败，请稍后重试') from None
+
+
 class ScanRequest(BaseModel):
     symbols: List[str] = Field(min_length=1)
     period: Literal['1', '5', '15', '30', '60', 'daily', 'weekly']
@@ -594,6 +612,56 @@ def keep_simple_v2_backtest(request: KeepSimpleV2BacktestRequest):
         raise HTTPException(status_code=503, detail='行情连接失败，请稍后重试或切换行情源') from None
     except Exception:
         raise internal_error('Keep Simple v2.0 回测计算失败，请稍后重试') from None
+
+
+class DualTfCrossBacktestRequest(BaseModel):
+    symbol: str = Field(default='JM0', min_length=2, max_length=24, pattern=r'^[A-Za-z]+(?:0|99)$')
+    start_date: datetime.date | None = None
+    end_date: datetime.date | None = None
+    data_provider: Literal['tdx', 'tqsdk', 'gm'] = 'tdx'
+    fast_ma: int = Field(default=20, ge=3, le=100)
+    slow_ma: int = Field(default=55, ge=10, le=240)
+    trend_ma: int = Field(default=144, ge=30, le=300)
+    exit_mode: Literal['intraday', 'swing_60m'] = 'swing_60m'
+    initial_cash: float = Field(default=50000.0, gt=0, allow_inf_nan=False)
+    lots: int = Field(default=1, ge=1, le=DUAL_TF_MAX_LOTS)
+    auto_size: bool = False
+    risk_pct: float = Field(default=1.2, ge=0.2, le=10.0, allow_inf_nan=False)
+    stop_loss_pts: float = Field(default=10.0, gt=0, le=2000.0, allow_inf_nan=False)
+    be_r: float = Field(default=1.0, ge=0.0, le=5.0, allow_inf_nan=False)
+    rr_target: float = Field(default=2.5, ge=1.0, le=10.0, allow_inf_nan=False)
+    require_60m_macd: bool = True
+    require_15m_macd: bool = True
+    include_pullback: bool = False
+    max_dist_ma20_mult: float = Field(default=1.5, ge=0.3, le=5.0, allow_inf_nan=False)
+    cooldown_bars: int = Field(default=2, ge=0, le=20)
+    max_entries_per_day: int = Field(default=2, ge=1, le=20)
+    daily_loss_limit_pct: float = Field(default=3.0, ge=0.0, le=50.0, allow_inf_nan=False)
+    avoid_tail_minutes: bool = True
+
+
+@app.get('/api/strategy/year-cross')
+def get_year_cross(symbol: str = Query(pattern=r'^[A-Za-z]{1,6}0$'),
+                   year: int = Query(ge=1990, le=2100),
+                   provider: Literal['tdx', 'tqsdk'] = 'tdx'):
+    try:
+        return year_cross(symbol.upper(), year, provider)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    except Exception:
+        raise internal_error('无法读取小时行情，请稍后重试或切换行情源') from None
+
+
+@app.post("/api/strategy/dual-tf-cross-backtest")
+def dual_tf_cross_backtest(request: DualTfCrossBacktestRequest):
+    try:
+        return run_dual_tf_cross_backtest(**request.model_dump(mode="json"))
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    except ConnectionError:
+        raise HTTPException(status_code=503, detail='行情连接失败，请稍后重试或切换行情源') from None
+    except Exception:
+        raise internal_error('60m+15m 交叉回测计算失败，请稍后重试') from None
 
 if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=8000)

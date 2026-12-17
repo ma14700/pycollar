@@ -1,6 +1,7 @@
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { Button, Layout, Menu, Spin, Tooltip } from 'antd';
 import {
+  BranchesOutlined,
   BulbOutlined,
   CheckCircleOutlined,
   CodeOutlined,
@@ -37,6 +38,8 @@ const ROUTE_META = {
   '/backtest': { key: '/backtest', label: '策略回测' },
   '/tomorrow-strategy': { key: '/tomorrow-strategy', label: '明日策略' },
   '/symbol-scan': { key: '/symbol-scan', label: '品种扫描' },
+  '/year-cross': { key: '/year-cross', label: '回测图形' },
+  '/dual-tf-cross-backtest': { key: '/dual-tf-cross-backtest', label: '60m+15m 交叉回测' },
   '/a-grade-backtest': { key: '/a-grade-backtest', label: 'A 级回测报告' },
   '/simulated-market': { key: '/simulated-market', label: '模拟交易盘面' },
   '/simulation-history': { key: '/simulation-history', label: '模拟记录' },
@@ -73,9 +76,11 @@ const MainLayout = () => {
       label: collapsed ? '' : '量化投研',
       children: [
         { key: '/backtest', icon: <SlidersOutlined />, label: '策略回测' },
+        { key: '/year-cross', icon: <LineChartOutlined />, label: '回测图形' },
         { key: '/a-grade-backtest', icon: <TrophyOutlined />, label: 'A 级回测报告' },
         { key: '/tomorrow-strategy', icon: <BulbOutlined />, label: '明日策略' },
         { key: '/symbol-scan', icon: <ScanOutlined />, label: '品种扫描' },
+        { key: '/dual-tf-cross-backtest', icon: <BranchesOutlined />, label: '60m+15m 交叉回测' },
       ],
     },
     {

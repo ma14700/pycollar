@@ -25,7 +25,12 @@ function Assert-ProjectPort([int]$Port, [string]$CommandPattern) {
     $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
     foreach ($listener in $listeners) {
         $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)"
-        if (-not $owner -or $owner.CommandLine -notmatch $CommandPattern) {
+        $matchesOwner = $owner -and ($owner.CommandLine -match $CommandPattern)
+        if (-not $matchesOwner -and $owner -and $owner.ParentProcessId) {
+            $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($owner.ParentProcessId)" -ErrorAction SilentlyContinue
+            $matchesOwner = $parent -and ($parent.CommandLine -match $CommandPattern)
+        }
+        if (-not $matchesOwner) {
             throw "Port $Port is used by another program. Close it and run start.bat again."
         }
     }
@@ -120,8 +125,8 @@ try {
     $backendLog = Join-Path $LogRoot 'backend.stderr.log'
     $frontendLog = Join-Path $LogRoot 'frontend.stderr.log'
     if (-not $backendRunning) {
-        Write-Host 'Starting backend...'
-        Start-Process -FilePath $PythonPath -ArgumentList '-m', 'uvicorn', 'server.main:app', '--host', '127.0.0.1', '--port', '8000' -WorkingDirectory $ProjectRoot -WindowStyle Hidden -RedirectStandardOutput (Join-Path $LogRoot 'backend.stdout.log') -RedirectStandardError $backendLog | Out-Null
+        Write-Host 'Starting backend (hot-reload enabled)...'
+        Start-Process -FilePath $PythonPath -ArgumentList '-m', 'uvicorn', 'server.main:app', '--host', '127.0.0.1', '--port', '8000', '--reload', '--reload-dir', 'server' -WorkingDirectory $ProjectRoot -WindowStyle Hidden -RedirectStandardOutput (Join-Path $LogRoot 'backend.stdout.log') -RedirectStandardError $backendLog | Out-Null
     } else {
         Write-Host 'Backend is already running; reusing it.'
     }
