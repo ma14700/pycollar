@@ -1,5 +1,5 @@
 from contextlib import closing
-from sqlalchemy import create_engine, Column, Integer, String, Float, DateTime, JSON, Text, event
+from sqlalchemy import create_engine, Column, Integer, String, Float, DateTime, JSON, Text, UniqueConstraint, event
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.orm import sessionmaker
 import datetime
@@ -75,6 +75,20 @@ class BacktestNote(Base):
     created_at = Column(DateTime, nullable=False, index=True)
     content = Column(Text, nullable=False)
     snapshot = Column(JSON, nullable=False)
+
+
+class BlindExercise(Base):
+    __tablename__ = 'blind_exercises'
+    __table_args__ = (UniqueConstraint('symbol', 'at'),)
+    id = Column(String(36), primary_key=True)
+    symbol = Column(String(4), nullable=False)
+    at = Column(DateTime, nullable=False)
+    created = Column(DateTime, default=archive_timestamp, nullable=False)
+    answered = Column(DateTime)
+    snapshot = Column(JSON, nullable=False)
+    answer = Column(JSON)
+    result = Column(JSON)
+    memo = Column(Text, default='', nullable=False)
 
 
 def init_db():

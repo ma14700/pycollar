@@ -1,0 +1,21 @@
+.blind-page { margin:auto; max-width:1800px; padding:18px 22px; color:var(--text-primary); font-size:13px; }
+.blind-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; }
+.blind-between { justify-content:space-between; }
+.blind-page h2 { margin:0 0 3px; font-size:21px; }
+.blind-page h2 .anticon, .blind-progress b { color:var(--brand); }
+.blind-page small, .blind-history small { color:var(--text-secondary); font-size:12px; }
+.blind-progress { margin:14px 0 10px; padding:5px 14px; border-radius:9px; background:var(--brand-soft); }
+.blind-progress button { margin-left:auto; }
+.blind-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:10px 0 12px; }
+.blind-box { min-width:0; padding:14px; background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:12px; box-shadow:var(--shadow-card); }
+.blind-box strong { font-size:15px; }
+.blind-box textarea { margin:10px 0; }
+.blind-numbers { margin:7px 0; color:var(--text-secondary); }
+.blind-numbers,.blind-pair,.blind-progress,.blind-result { font-variant-numeric:tabular-nums; }
+.blind-result { background:var(--bg-surface-2); border-left:3px solid var(--brand); padding:10px 14px; line-height:1.8; }
+.blind-empty { padding:80px 10px; }
+.blind-page details { margin:14px 0; line-height:1.7; color:var(--text-secondary); }
+.blind-page summary { cursor:pointer; }
+.blind-history { display:block; width:100%; margin:12px 0; padding:12px; text-align:left; cursor:pointer; border-radius:10px; background:var(--bg-surface); border:1px solid var(--border-default); color:var(--text-primary); line-height:1.8; overflow-wrap:anywhere; }
+.blind-history:hover { border-color:var(--brand); background:var(--bg-surface-hover); }
+@media(max-width:1000px) { .blind-page { padding:10px; } .blind-pair { grid-template-columns:minmax(0,1fr); } }

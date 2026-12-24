@@ -118,7 +118,7 @@ class BacktestEngine:
             strategy_params = {**dict(StrategyClass.params._getitems()),
                                **self._filter_params(StrategyClass, strategy_params)}
             if use_quarter_protection and (period != '60' or market_type != 'futures'):
-                raise ValueError('S1-BE 仅支持期货60分钟周期，自动使用15分钟行情合成')
+                raise ValueError('此策略仅支持期货60分钟周期，自动使用15分钟行情合成')
         except (ValueError, TypeError) as error:
             return {"error": f"策略参数无效: {error}"}
 
@@ -324,6 +324,8 @@ class BacktestEngine:
         equity_stats = equity_statistics(final_equity_curve, initial_cash, period, market_type)
         raw_result = {
             "risk_reward_trades": getattr(strat, 'risk_reward_trades', []),
+            **({"risk_reward_drawdown_points": strat.risk_reward_drawdown_points}
+               if hasattr(strat, 'risk_reward_drawdown_points') else {}),
             "status": "success",
             "contract_info": contract_info,
             "strategy_info": strategy_info,

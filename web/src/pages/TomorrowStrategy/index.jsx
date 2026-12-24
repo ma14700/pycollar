@@ -269,6 +269,11 @@ const TomorrowStrategy = () => {
                             {strategyType === 'TrendFollowingStrategy' && <Form.Item name="use_expma" label="使用EMA" valuePropName="checked" preserve={false}><Switch /></Form.Item>}
                             {strategyType === 'MA5MA55CrossoverStrategy' && <Form.Item name="allow_reverse" label="允许反手" valuePropName="checked" preserve={false}><Switch /></Form.Item>}
                             {strategyType === 'MA20MA55PointExitStrategy' && <PointExitInputs />}
+                            {strategyType === 'MA20MA55BigCandleTrailStrategy' && <>
+                                <Form.Item name="trail_activate_pct" label="激活移动止盈浮盈 (%)" preserve={false} rules={[{ required: true }]}><InputNumber min={0.1} max={99.9} step={0.5} style={{ width: '100%' }} /></Form.Item>
+                                <Form.Item name="big_candle_pct" label="大阳/大阴线实体幅度 (%)" preserve={false} rules={[{ required: true }]}><InputNumber min={0.1} max={99.9} step={0.1} style={{ width: '100%' }} /></Form.Item>
+                                <Form.Item name="breakeven_floor" label="激活后保本底线" valuePropName="checked" preserve={false}><Switch /></Form.Item>
+                            </>}
                             {strategyType === 'DualMAFixedTPSLStrategy' && <>
                                 <Form.Item name="ma_type" label="均线类型" preserve={false}><Select options={[{ value: 'SMA', label: 'SMA' }, { value: 'EMA', label: 'EMA' }]} /></Form.Item>
                                 <Form.Item name="sl_mode" label="止损方式" preserve={false}><Select options={[{ value: 'points', label: '点数' }, { value: 'percent', label: '百分比' }]} /></Form.Item>

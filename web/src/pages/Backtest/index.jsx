@@ -16,7 +16,7 @@ import DataProviderSelect from '../../components/DataProviderSelect';
 import { applyContractBacktest, normalizeContractMonths, buildBacktestTargets } from '../../utils/contractBacktest';
 import BacktestLoading from '../../components/BacktestLoading';
 import { DEFAULT_INITIAL_CASH, defaultTradingSymbol } from '../../utils/tradingDefaults';
-import { strategyParameterKeys, pickStrategyParameters, configuredStrategyValues, buildStrategyParameters, OPTIMIZABLE_STRATEGIES } from '../../utils/backtestStrategies';
+import { strategyParameterKeys, pickStrategyParameters, configuredStrategyValues, buildStrategyParameters, OPTIMIZABLE_STRATEGIES, requiresFutures60 } from '../../utils/backtestStrategies';
 
 import StrategyConfigFields from './StrategyConfigFields';
 import BacktestContractFields from './BacktestContractFields';
@@ -202,7 +202,7 @@ const BacktestPage = () => {
     setStrategyType(name); setSavedStrategyType(name);
     form.setFieldsValue({ ...Object.fromEntries(strategyParameterKeys.map(key => [key, undefined])),
       ...configuredStrategyValues(name, {}, configs[name]),
-      ...(name === 'FusionS1BEStrategy' ? { period: '60' } : {}) });
+      ...(requiresFutures60(name) ? { period: '60' } : {}) });
     setSavedFormValues(form.getFieldsValue(true));
   };
 
@@ -228,8 +228,8 @@ const BacktestPage = () => {
 
     try {
       if (!selectedStrategies.length) throw new Error('请至少选择一个策略');
-      if (selectedStrategies.includes('FusionS1BEStrategy') && (values.period !== '60' || values.market_type !== 'futures')) {
-          throw new Error('S1-BE 请选择期货60分钟周期');
+      if (selectedStrategies.some(requiresFutures60) && (values.period !== '60' || values.market_type !== 'futures')) {
+          throw new Error('所选策略需要使用期货 60 分钟周期');
       }
       const configs = { ...strategyConfigs, [strategyType]: pickStrategyParameters(values) };
       setStrategyConfigs(configs);

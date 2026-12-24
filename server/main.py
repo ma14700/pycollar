@@ -42,6 +42,7 @@ from core.dual_tf_cross_backtest import MAX_LOTS as DUAL_TF_MAX_LOTS, run_dual_t
 from sqlalchemy.orm import Session
 from dependencies import get_db
 from routers.backtest import router as backtest_router
+from routers.blind_training import router as blind_router
 
 # 初始化数据库
 init_db()
@@ -49,6 +50,7 @@ init_db()
 app = FastAPI()
 app.add_exception_handler(Exception, unexpected_error)
 app.include_router(backtest_router)
+app.include_router(blind_router)
 
 # 配置 CORS
 app.add_middleware(
@@ -446,6 +448,7 @@ def get_latest_quote(symbol: str, market_type: str = 'futures', data_source: str
 
 STRATEGY_CODE_MODULES = (
     ('strategy.py', '主策略模块 (strategy.py)'),
+    ('strategy_big_candle_trail.py', '20/55 百分比大阳线移动止盈策略 (strategy_big_candle_trail.py)'),
     ('strategy_dkx.py', 'DKX 多空线策略 (strategy_dkx.py)'),
     ('strategy_rr3.py', '20/55 ATR 盈亏比策略 (strategy_rr3.py)'),
     ('strategy_base.py', '策略基类 (strategy_base.py)'),

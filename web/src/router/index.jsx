@@ -4,6 +4,7 @@ import MainLayout from '../layouts/MainLayout';
 
 const YearCross = lazy(() => import('../pages/YearCross'));
 const BacktestPage = lazy(() => import('../pages/Backtest'));
+const BlindTraining = lazy(() => import('../pages/BlindTraining'));
 const EditorPage = lazy(() => import('../pages/Editor'));
 const LogsPage = lazy(() => import('../pages/Logs'));
 const HistoryPage = lazy(() => import('../pages/History'));
@@ -23,6 +24,7 @@ const router = createBrowserRouter([
     path: '/',
     element: <MainLayout />,
     children: [
+      { path: 'blind-training', element: <BlindTraining /> },
       {
         path: '/',
         element: <Navigate to="/backtest" replace />,

@@ -2,11 +2,12 @@ import React from 'react';
 import { Alert, Col, Form, Input, Radio, Row, Select, Switch, InputNumber } from 'antd';
 import RiskRewardInputs from '../../components/RiskRewardInputs';
 import PointExitInputs from '../../components/PointExitInputs';
-import { strategyOptions, isFixedMA144Strategy, isMA55144Strategy, isFusionStrategy, requiresEvenLots, fixedLotError, OPTIMIZABLE_STRATEGIES } from '../../utils/backtestStrategies';
+import { strategyOptions, defaultStrategyParameters, isFixedMA144Strategy, isMA55144Strategy, isFusionStrategy, requiresEvenLots, fixedLotError, OPTIMIZABLE_STRATEGIES, FIXED_CROSS_STRATEGY } from '../../utils/backtestStrategies';
 import { getMA144ExitStrategy } from '../../utils/ma144ExitStrategies';
 import { DEFAULT_FIXED_LOTS } from '../../utils/tradingDefaults';
 
 const { Option } = Select;
+const defaultReentryStop = defaultStrategyParameters(FIXED_CROSS_STRATEGY).reentry_stop_loss_points;
 
 const FUSION_STRATEGY_TIPS = {
   FusionS1BEStrategy: {
@@ -39,7 +40,9 @@ const DUAL_MA_STRATEGIES = new Set([
   'DualMAFixedTPSLStrategy',
   'MA20MA55RiskRewardStrategy',
   'MA20MA55RR3Strategy',
+  FIXED_CROSS_STRATEGY,
   'MA20MA55PointExitStrategy',
+  'MA20MA55BigCandleTrailStrategy',
   'MA20MA55LongOnlyStrategy',
   'MA20MA55ShortOnlyStrategy',
   'MA55MA144CrossoverStrategy',
@@ -95,7 +98,9 @@ export default function StrategyConfigFields({
     'MA55MA144ShortOnlyStrategy',
   ].includes(strategyType);
   const isPointExitStrategy = strategyType === 'MA20MA55PointExitStrategy';
+  const isBigCandleTrailStrategy = strategyType === 'MA20MA55BigCandleTrailStrategy';
   const isRR3Strategy = strategyType === 'MA20MA55RR3Strategy';
+  const isFixedCross = strategyType === FIXED_CROSS_STRATEGY;
   const isDailyMACDStrategy = strategyType === 'MA20MA60DailyMACDStrategy';
   const isFusion = isFusionStrategy(strategyType);
   const evenLots = requiresEvenLots(strategyType);
@@ -104,9 +109,11 @@ export default function StrategyConfigFields({
   const isFixedSizeOnly =
     isFusion ||
     isRR3Strategy ||
+    isFixedCross ||
     isMA144SignalStrategy ||
     isDirectionalMA55Strategy ||
     isPointExitStrategy ||
+    isBigCandleTrailStrategy ||
     isDailyMACDStrategy ||
     isMA55144Strategy(strategyType);
 
@@ -169,6 +176,15 @@ export default function StrategyConfigFields({
           />
           <PointExitInputs />
         </>
+      )}
+      {isFixedCross && (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="期货 60 分钟交叉确认，15 分钟行情判断止盈、止损和保本"
+          description="金叉找多、死叉找空。反向交叉收盘确认后，下一根可交易 K 线开盘先平旧仓，再检查新方向的入场条件。首单止损价距交叉收盘价符合上限才入场，条件未满足就按新方向继续等。"
+        />
       )}
       {isDailyMACDStrategy && (
         <Alert
@@ -267,7 +283,95 @@ export default function StrategyConfigFields({
               <Input type="number" />
             </Form.Item>
           )}
+          {isBigCandleTrailStrategy && (
+            <>
+              <Alert
+                type="info"
+                showIcon
+                style={{ marginBottom: 12 }}
+                message="20/55 金叉死叉 + 百分比大阳/大阴线移动止盈"
+                description="止损沿用原 20/55 反向交叉平仓反手逻辑；当持仓浮盈达到设定百分比后，做多以最近大阳线低点、做空以最近大阴线高点作为只进不退的移动止盈位，止盈后空仓等待下一次新交叉。"
+              />
+              <Row gutter={16}>
+                <Col span={12}>
+                  <Form.Item
+                    name="trail_activate_pct"
+                    label="激活移动止盈浮盈 (%)"
+                    initialValue={5}
+                    tooltip="持仓最高浮盈达到开仓均价的该百分比后，启动大阳/大阴线结构移动止盈"
+                    rules={[
+                      { required: true, message: '请输入激活百分比' },
+                      {
+                        validator: (_, value) =>
+                          value == null || (Number.isFinite(Number(value)) && Number(value) > 0 && Number(value) < 100)
+                            ? Promise.resolve()
+                            : Promise.reject(new Error('须大于 0 且小于 100')),
+                      },
+                    ]}
+                  >
+                    <InputNumber min={0.1} max={99.9} step={0.5} style={{ width: '100%' }} />
+                  </Form.Item>
+                </Col>
+                <Col span={12}>
+                  <Form.Item
+                    name="big_candle_pct"
+                    label="大阳/大阴线实体幅度 (%)"
+                    initialValue={1.5}
+                    tooltip="单根 K 线实体占开盘价百分比达到该阈值时，认定为大阳线（多）或大阴线（空）"
+                    rules={[
+                      { required: true, message: '请输入实体幅度百分比' },
+                      {
+                        validator: (_, value) =>
+                          value == null || (Number.isFinite(Number(value)) && Number(value) > 0 && Number(value) < 100)
+                            ? Promise.resolve()
+                            : Promise.reject(new Error('须大于 0 且小于 100')),
+                      },
+                    ]}
+                  >
+                    <InputNumber min={0.1} max={99.9} step={0.1} style={{ width: '100%' }} />
+                  </Form.Item>
+                </Col>
+              </Row>
+              <Form.Item
+                name="breakeven_floor"
+                label="激活后保本底线"
+                valuePropName="checked"
+                initialValue
+                extra="开启后，浮盈触发移动止盈时，止盈位至少不低于开仓成本价，防止首根大阳/大阴线位于成本外侧。"
+              >
+                <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+              </Form.Item>
+            </>
+          )}
           {(isRR3Strategy || strategyType === 'MA20MA55RiskRewardStrategy') && <RiskRewardInputs isRR3Strategy={isRR3Strategy} />}
+          {isFixedCross && (
+            <>
+              <Row gutter={16}>
+                {[
+                  ['stop_loss_points', '首单止损（点）'],
+                  ['reentry_stop_loss_points', '回补止损（点）'],
+                  ['max_cross_stop_distance', '止损价距交叉价上限（点）'],
+                  ['be_r', '推保本（浮盈超过 R）'],
+                  ['risk_reward_ratio', '止盈（R）'],
+                ].map(([name, label]) => (
+                  <Col span={12} key={name}>
+                    <Form.Item name={name} label={label} validateTrigger="onBlur"
+                      initialValue={name === 'reentry_stop_loss_points' ? defaultReentryStop : undefined}
+                      rules={[{ required: true, message: '请输入数值' }, {
+                        validator: (_, value) => value == null || (Number.isFinite(value) && value > 0)
+                          ? Promise.resolve() : Promise.reject(new Error('数值须大于 0')),
+                      }]}>
+                      <InputNumber style={{ width: '100%' }} />
+                    </Form.Item>
+                  </Col>
+                ))}
+              </Row>
+              <Form.Item name="reenter_after_stop" label="首单硬止损后按均线回补" valuePropName="checked" initialValue
+                extra="同一次交叉内，从止损后的下一根完整 K 线开始，触碰快线、慢线各可回补一次。同根都碰到时先用快线。保本和止盈按每笔自己的止损距离计算。">
+                <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+              </Form.Item>
+            </>
+          )}
           {strategyType === 'DualMAFixedTPSLStrategy' && (
             <>
               <Row gutter={16}>
@@ -384,6 +488,7 @@ export default function StrategyConfigFields({
             (strategyType === 'TrendFollowingStrategy' || !sizeMode || sizeMode === 'atr_risk') &&
             !isFusion &&
             !isRR3Strategy &&
+            !isFixedCross &&
             strategyType !== 'MA20MA55RiskRewardStrategy' &&
             !isMA144SignalStrategy &&
             !isDirectionalMA55Strategy &&

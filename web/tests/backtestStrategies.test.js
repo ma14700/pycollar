@@ -35,6 +35,25 @@ test('20/55 point exits have independent positive profit/loss distances and fixe
         assert.throws(()=>buildStrategyParameters(name,{...defaults,[key]:value}));
     }
 });
+
+test('20/55 percentage big-candle trailing strategy retains defaults, fixed sizing and validation',()=>{
+    const name='MA20MA55BigCandleTrailStrategy';
+    const defaults=defaultStrategyParameters(name);
+    assert.equal(defaults.fast_period,20); assert.equal(defaults.slow_period,55);
+    assert.equal(defaults.trail_activate_pct,5); assert.equal(defaults.big_candle_pct,1.5);
+    assert.equal(defaults.breakeven_floor,true);
+    const params=buildStrategyParameters(name,{...defaults,trail_activate_pct:6.5,big_candle_pct:2,
+        breakeven_floor:false,fixed_size:4,size_mode:'equity_percent',entry_delay_bars:1,exit_delay_bars:2});
+    assert.equal(params.trail_activate_pct,6.5); assert.equal(params.big_candle_pct,2);
+    assert.equal(params.breakeven_floor,false); assert.equal(params.size_mode,'fixed');
+    assert.equal(params.fixed_size,4); assert.equal(params.entry_delay_bars,1); assert.equal(params.exit_delay_bars,2);
+    assert.deepEqual(pickStrategyParameters({trail_activate_pct:6.5,big_candle_pct:2,breakeven_floor:false}),
+        {trail_activate_pct:6.5,big_candle_pct:2,breakeven_floor:false});
+    for(const key of ['trail_activate_pct','big_candle_pct']) for(const value of [0,-1,100,'bad']) {
+        assert.throws(()=>buildStrategyParameters(name,{...defaults,[key]:value}));
+    }
+    assert.throws(()=>buildStrategyParameters(name,{...defaults,fast_period:55,slow_period:55}));
+});
 import assert from 'node:assert/strict';
 import { defaultStrategyParameters, configuredStrategyValues, buildStrategyParameters, pickStrategyParameters, strategyOptions } from '../src/utils/backtestStrategies.js';
 import { createBacktestTask } from '../src/utils/backtestTask.js';

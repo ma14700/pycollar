@@ -1,6 +1,8 @@
 import backtrader as bt
 from .strategy_base import BaseStrategy
 from .strategy_rr3 import MA20MA55RR3Strategy
+from .strategy_cross_fixed import MA20MA55FixedRiskStrategy
+from .strategy_big_candle_trail import MA20MA55BigCandleTrailStrategy
 from .strategy_dkx import DKX, DKXStrategy, DKXFixedTPSLStrategy, DKXPartialTakeProfitStrategy
 
 # --- 基础策略类 ---

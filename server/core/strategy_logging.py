@@ -161,7 +161,7 @@ def make_logging_strategy(strategy_class, start_date, market_type):
 
             if order.status in [order.Completed]:
                 bar_dt = self.datas[0].datetime.datetime(0)
-                intrabar_fill = order.info.get('fusion_bar_start')
+                intrabar_fill = order.info.get('intrabar_bar_start') or order.info.get('fusion_bar_start')
                 dt_dt = pd.Timestamp(num2date(order.executed.dt)).round('s') if intrabar_fill else bar_dt
 
                 dt = dt_dt.strftime('%Y-%m-%d %H:%M:%S')

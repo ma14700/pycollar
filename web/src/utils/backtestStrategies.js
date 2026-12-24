@@ -14,6 +14,12 @@ export const FUSION_STRATEGIES = new Set([
     'FusionS2Strategy',
 ]);
 export const isFusionStrategy = name => FUSION_STRATEGIES.has(name);
+export const FIXED_CROSS_STRATEGY = 'MA20MA55FixedRiskStrategy';
+export const requiresFutures60 = name => name === FIXED_CROSS_STRATEGY || name === 'FusionS1BEStrategy';
+const FIXED_CROSS_DEFAULTS = {
+    fast_period: 20, slow_period: 55, fixed_size: DEFAULT_FIXED_LOTS,
+    stop_loss_points: 20, reentry_stop_loss_points: 10, max_cross_stop_distance: 20, be_r: 1, risk_reward_ratio: 3,
+};
 export const requiresEvenLots = name => isFusionStrategy(name) && name !== 'FusionS2Strategy';
 export function fixedLotError(name, value) {
     const lots = Number(value);
@@ -22,13 +28,14 @@ export function fixedLotError(name, value) {
     return null;
 }
 export const strategyOptions = Object.entries({ ...Object.fromEntries(tomorrowStrategyOptions.map(item => [item.value,item.label])), ...strategyNameMap }).map(([value,label]) => ({value,label}));
-export const strategyParameterKeys = ['fast_period','slow_period','exit_period','ma_period','macd_fast','macd_slow','macd_signal','dkx_period','dkx_ma_period','atr_period','atr_multiplier','sl_mult','be_r','max_reentries','size_mode','fixed_size','risk_per_trade','equity_percent','take_profit_points','stop_loss_points','sl_mode','sl_value','tp_mode','tp_value','ma_type','risk_reward_ratio','allow_reverse','use_expma','exit_on_opposite_cross'];
+export const strategyParameterKeys = ['fast_period','slow_period','exit_period','ma_period','macd_fast','macd_slow','macd_signal','dkx_period','dkx_ma_period','atr_period','atr_multiplier','sl_mult','be_r','max_reentries','size_mode','fixed_size','risk_per_trade','equity_percent','take_profit_points','stop_loss_points','reentry_stop_loss_points','sl_mode','sl_value','tp_mode','tp_value','ma_type','risk_reward_ratio','allow_reverse','use_expma','exit_on_opposite_cross','max_cross_stop_distance','reenter_after_stop','trail_activate_pct','big_candle_pct','breakeven_floor'];
 export const pickStrategyParameters = values => Object.fromEntries(
     strategyParameterKeys.filter(key => values[key] !== undefined).map(key => [key, values[key]])
 );
 export const isFixedMA144Strategy = name => Boolean(getMA144ExitStrategy(name)) || ['MA20MA144LongOnlyStrategy','MA20MA144ShortOnlyStrategy','MA20MA144LongShortStrategy'].includes(name);
 export const isMA55144Strategy = name => ['MA55MA144CrossoverStrategy','MA55MA144LongOnlyStrategy','MA55MA144ShortOnlyStrategy'].includes(name);
 export function defaultStrategyParameters(name) {
+    if (name === FIXED_CROSS_STRATEGY) return { ...FIXED_CROSS_DEFAULTS, size_mode: 'fixed', reenter_after_stop: true };
     const option = tomorrowStrategyOptions.find(item => item.value === name);
     return { atr_period:14,atr_multiplier:3,risk_per_trade:.02,equity_percent:.1,size_mode:'fixed',
         ...(option?.defaults || (isMA55144Strategy(name) ? {fast_period:55,slow_period:144} : {fast_period:20,slow_period:144,exit_period:55})) };
@@ -74,6 +81,21 @@ export function buildStrategyParameters(strategyType, values) {
             || ['sl_mult', 'be_r'].some(key => !Number.isFinite(params[key]) || params[key] <= 0)) {
             throw new Error('止损和保本倍数须大于 0，补票次数须为非负整数');
         }
+      } else if (strategyType === FIXED_CROSS_STRATEGY) {
+        params = Object.fromEntries(Object.entries(FIXED_CROSS_DEFAULTS).map(
+            ([key, fallback]) => [key, Number(values[key] ?? fallback)]
+        ));
+        if (Object.values(params).some(value => !Number.isFinite(value) || value <= 0)
+            || ['fast_period', 'slow_period', 'fixed_size'].some(key => !Number.isInteger(params[key]))) {
+            throw new Error('均线周期和手数须为正整数，点数和倍数须大于 0');
+        }
+        if (params.fast_period >= params.slow_period || params.be_r >= params.risk_reward_ratio) {
+            throw new Error('快线周期须小于慢线周期，推保本倍数须小于止盈倍数');
+        }
+        params.reenter_after_stop = values.reenter_after_stop ?? true;
+        if (typeof params.reenter_after_stop !== 'boolean') throw new Error('止损后回补必须为布尔值');
+        params.size_mode = 'fixed';
+        params.contract_multiplier = contractMultiplier;
       } else if (strategyType === 'MA20MA60DailyMACDStrategy') {
         params = {fast_period:20, slow_period:60, size_mode:'fixed', fixed_size:Number(values.fixed_size || DEFAULT_FIXED_LOTS),
             contract_multiplier:contractMultiplier, margin_rate:marginRate};
@@ -130,6 +152,30 @@ export function buildStrategyParameters(strategyType, values) {
             contract_multiplier: contractMultiplier,
             weak_threshold: 7.0
         };
+      } else if (strategyType === 'MA20MA55BigCandleTrailStrategy') {
+        params = {
+            fast_period: Number(values.fast_period ?? 20),
+            slow_period: Number(values.slow_period ?? 55),
+            trail_activate_pct: Number(values.trail_activate_pct ?? 5),
+            big_candle_pct: Number(values.big_candle_pct ?? 1.5),
+            breakeven_floor: values.breakeven_floor ?? true,
+            size_mode: 'fixed',
+            fixed_size: Number(values.fixed_size ?? DEFAULT_FIXED_LOTS),
+            margin_rate: marginRate,
+            contract_multiplier: contractMultiplier,
+        };
+        if (!Number.isInteger(params.fast_period) || !Number.isInteger(params.slow_period)
+            || !Number.isInteger(params.fixed_size) || params.fast_period < 1 || params.slow_period < 1
+            || params.fixed_size < 1 || params.fast_period >= params.slow_period) {
+            throw new Error('均线周期和手数须为正整数，且快线周期小于慢线周期');
+        }
+        if (!Number.isFinite(params.trail_activate_pct) || params.trail_activate_pct <= 0 || params.trail_activate_pct >= 100
+            || !Number.isFinite(params.big_candle_pct) || params.big_candle_pct <= 0 || params.big_candle_pct >= 100) {
+            throw new Error('启动移动止盈百分比和大阳/大阴线实体百分比必须大于 0 且小于 100');
+        }
+        if (typeof params.breakeven_floor !== 'boolean') {
+            throw new Error('保本底线开关必须为布尔值');
+        }
       } else if (strategyType === 'MA20MA55CrossoverStrategy' || strategyType === 'MA20MA55PointExitStrategy' || isDirectionalMA55Strategy || isMA55144Strategy(strategyType) || strategyType === 'StockMA20MA55LongOnlyStrategy' || strategyType === 'MA20MA60CrossoverStrategy') {
         params = {
             fast_period: values.fast_period ? parseInt(values.fast_period) : isMA55144Strategy(strategyType) ? 55 : 20,

@@ -22,11 +22,13 @@ class SignalDelayBroker(bt.brokers.BackBroker):
         size = order.created.size
         # Even with negative free cash, closing a position must remain possible.
         # BackBroker's actual execution still checks cash for any opening leg.
-        if position * size < 0 and abs(size) <= abs(position):
+        if position * size < 0 and abs(size) <= abs(position) and not order.info.get('fixed_cross_entry'):
             check = False
         if order.exectype == bt.Order.Market:
             if order.info.get('force_execution', False):
                 kind, delay = 'forced_exit', 1
+            elif order.info.get('fixed_cross_entry'):
+                kind, delay = 'entry', self.p.entry_delay_bars
             elif position * size < 0:
                 reversing = abs(size) > abs(position)
                 kind = 'reversal' if reversing else 'exit'
@@ -39,7 +41,7 @@ class SignalDelayBroker(bt.brokers.BackBroker):
             delay = max(1, delay)
             order.addinfo(signal_bar=len(order.data), execution_bar=len(order.data) + delay,
                           execution_delay_bars=delay, configured_delay_bars=configured_delay, execution_kind=kind,
-                          signal_time=order.data.datetime.datetime(0).isoformat(sep=' '))
+                          signal_time=order.info.get('signal_time', order.data.datetime.datetime(0).isoformat(sep=' ')))
             if delay > 1:
                 label = {'entry': '开仓', 'exit': '平仓', 'reversal': '反手'}[kind]
                 order.owner.log(f'待执行信号: {label}将在信号后第 {delay} 根 K 线开盘尝试成交')
@@ -48,7 +50,22 @@ class SignalDelayBroker(bt.brokers.BackBroker):
     def _try_exec_market(self, order, popen, phigh, plow):
         if len(order.data) < order.info.get('execution_bar', 0):
             return
-        super()._try_exec_market(order, popen, phigh, plow)
+        if order.info.get('fixed_cross_entry'):
+            if order.data.datetime[0] <= order.created.dt or self.getposition(order.data).size:
+                return
+            _, opening, high, low, _ = order.owner._current_quarters()[0]
+            price = (self._slip_up(high, opening, doslip=self.p.slip_open) if order.isbuy()
+                     else self._slip_down(low, opening, doslip=self.p.slip_open))
+            if price is None or not order.owner.accepts_entry_price(order, price):
+                order.addinfo(cross_entry_outside_range=True)
+                order.cancel()
+                self.notify(order)
+                return
+            self._execute(order, ago=0, price=price)
+        else:
+            super()._try_exec_market(order, popen, phigh, plow)
+        if order.status == order.Completed and order.info.get('fixed_cross_market_exit'):
+            order.owner.settle_fixed_cross_exit(order)
         children = []
         if order.status == order.Completed and order.info.get('rr_entry'):
             # Install protection before this bar's range is processed, using
@@ -61,6 +78,23 @@ class SignalDelayBroker(bt.brokers.BackBroker):
             self.pending.appendleft(child)
 
     def _try_exec_stop(self, order, popen, phigh, plow, pcreated, pclose):
+        if order.info.get('fixed_cross_protection'):
+            exit_fill = order.owner.fixed_cross_exit()
+            if exit_fill is None:
+                return
+            stamp, price, reason, high, low, at_open = exit_fill
+            if reason != 'take_profit':
+                slip = not at_open or self.p.slip_open
+                price = (self._slip_up(high, price, doslip=slip) if order.isbuy()
+                         else self._slip_down(low, price, doslip=slip))
+                # A stop must still fill when slippage exceeds the observed range.
+                if price is None:
+                    price = high if order.isbuy() else low
+            order.addinfo(rr_reason=reason, intrabar_bar_start=order.data.datetime.datetime(0))
+            self._execute(order, ago=0, price=price, dtcoc=bt.date2num(stamp.to_pydatetime()))
+            if order.status == order.Completed:
+                order.owner.settle_fixed_cross_exit(order)
+            return
         fusion_stop = order.info.get('fusion_stop')
         if fusion_stop and order.owner.intrabar_breakeven:
             protection = order.owner.evaluate_intrabar_protection(order)

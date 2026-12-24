@@ -3,6 +3,7 @@ import { Button, Layout, Menu, Spin, Tooltip } from 'antd';
 import {
   BranchesOutlined,
   BulbOutlined,
+  AimOutlined,
   CheckCircleOutlined,
   CodeOutlined,
   ExclamationCircleOutlined,
@@ -35,6 +36,7 @@ function LoadingPage() {
 }
 
 const ROUTE_META = {
+  '/blind-training': { key: '/blind-training', label: '盲盘训练' },
   '/backtest': { key: '/backtest', label: '策略回测' },
   '/tomorrow-strategy': { key: '/tomorrow-strategy', label: '明日策略' },
   '/symbol-scan': { key: '/symbol-scan', label: '品种扫描' },
@@ -88,6 +90,7 @@ const MainLayout = () => {
       label: collapsed ? '' : '模拟交易',
       children: [
         { key: '/simulated-market', icon: <FundViewOutlined />, label: '模拟交易盘面' },
+        { key: '/blind-training', icon: <AimOutlined />, label: '盲盘训练' },
         { key: '/simulation-history', icon: <HistoryOutlined />, label: '模拟记录' },
       ],
     },
