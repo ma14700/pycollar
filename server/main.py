@@ -449,6 +449,7 @@ def get_latest_quote(symbol: str, market_type: str = 'futures', data_source: str
 STRATEGY_CODE_MODULES = (
     ('strategy.py', '主策略模块 (strategy.py)'),
     ('strategy_big_candle_trail.py', '20/55 百分比大阳线移动止盈策略 (strategy_big_candle_trail.py)'),
+    ('strategy_atr_chandelier.py', '20/55 激活式 ATR 吊灯策略 (strategy_atr_chandelier.py)'),
     ('strategy_dkx.py', 'DKX 多空线策略 (strategy_dkx.py)'),
     ('strategy_rr3.py', '20/55 ATR 盈亏比策略 (strategy_rr3.py)'),
     ('strategy_base.py', '策略基类 (strategy_base.py)'),

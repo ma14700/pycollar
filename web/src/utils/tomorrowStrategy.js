@@ -30,6 +30,8 @@ export const tomorrowStrategyOptions = [
     { value: 'MA20MA55CrossoverStrategy', label: '20/55双均线交叉(多空)', defaults: { fast_period: 20, slow_period: 55 } },
     { value: 'MA20MA55PointExitStrategy', label: '20/55双均线交叉(多空平仓点数)', defaults: { fast_period: 20, slow_period: 55, take_profit_points: 100, stop_loss_points: 50 } },
     { value: 'MA20MA55BigCandleTrailStrategy', label: '20/55双均线+大阳线移动止盈(%)', defaults: { fast_period: 20, slow_period: 55, trail_activate_pct: 5, big_candle_pct: 1.5, breakeven_floor: true } },
+    { value: 'MA20MA55ATRChandelierStrategy', label: '20/55顺势突破+激活式ATR吊灯', defaults: { entry_mode: 'breakout', fast_period: 20, slow_period: 55, breakout_bars: 12, atr_period: 14, max_dist_atr: 2.5, sl_atr: 2.0, activate_r: 1.0, trail_mode: 'chandelier', trail_atr: 2.5, swing_bars: 4, swing_buffer_mode: 'atr', swing_buffer_value: 0.3, swing_trend_bar_only: false, swing_min_body_atr: 0 } },
+    { value: 'MA20MA55BreakoutSwingBullStrategy', label: '20/55破12+启1R阳线Low-0.3ATR', defaults: { entry_mode: 'breakout', fast_period: 20, slow_period: 55, breakout_bars: 12, atr_period: 14, max_dist_atr: 2.5, sl_atr: 2.0, activate_r: 1.0, trail_mode: 'swing', trail_atr: 2.5, swing_bars: 1, swing_buffer_mode: 'atr', swing_buffer_value: 0.3, swing_trend_bar_only: true, swing_min_body_atr: 0 } },
     { value: 'MA20MA55LongOnlyStrategy', label: '20/55双均线交叉多（只做多）', defaults: { fast_period: 20, slow_period: 55 } },
     { value: 'MA20MA55ShortOnlyStrategy', label: '20/55双均线交叉空（只做空）', defaults: { fast_period: 20, slow_period: 55 } },
     { value: 'MA20MA60CrossoverStrategy', label: '20/60双均线交叉(多空)', defaults: { fast_period: 20, slow_period: 60 } },

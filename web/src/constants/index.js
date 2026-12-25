@@ -14,6 +14,8 @@ export const strategyNameMap = {
   'MA55MA144ShortOnlyStrategy': '55/144双均线交叉（只做空）',
   'MA20MA55PointExitStrategy': '20/55双均线交叉(多空平仓点数)',
   'MA20MA55BigCandleTrailStrategy': '20/55双均线+大阳线移动止盈(%)',
+  'MA20MA55ATRChandelierStrategy': '20/55顺势突破+激活式ATR吊灯',
+  'MA20MA55BreakoutSwingBullStrategy': '20/55破12+启1R阳线Low-0.3ATR',
   'MA20MA60CrossoverStrategy': '20/60双均线交叉(多空)',
   'MA20MA60DailyMACDStrategy': '20/60交叉＋日线MACD过滤（多空）',
   'MA5MA20CrossoverStrategy': '5/20双均线交叉(多空)',

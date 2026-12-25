@@ -28,7 +28,7 @@ export function fixedLotError(name, value) {
     return null;
 }
 export const strategyOptions = Object.entries({ ...Object.fromEntries(tomorrowStrategyOptions.map(item => [item.value,item.label])), ...strategyNameMap }).map(([value,label]) => ({value,label}));
-export const strategyParameterKeys = ['fast_period','slow_period','exit_period','ma_period','macd_fast','macd_slow','macd_signal','dkx_period','dkx_ma_period','atr_period','atr_multiplier','sl_mult','be_r','max_reentries','size_mode','fixed_size','risk_per_trade','equity_percent','take_profit_points','stop_loss_points','reentry_stop_loss_points','sl_mode','sl_value','tp_mode','tp_value','ma_type','risk_reward_ratio','allow_reverse','use_expma','exit_on_opposite_cross','max_cross_stop_distance','reenter_after_stop','trail_activate_pct','big_candle_pct','breakeven_floor'];
+export const strategyParameterKeys = ['fast_period','slow_period','exit_period','ma_period','macd_fast','macd_slow','macd_signal','dkx_period','dkx_ma_period','atr_period','atr_multiplier','sl_mult','be_r','max_reentries','size_mode','fixed_size','risk_per_trade','equity_percent','take_profit_points','stop_loss_points','reentry_stop_loss_points','sl_mode','sl_value','tp_mode','tp_value','ma_type','risk_reward_ratio','allow_reverse','use_expma','exit_on_opposite_cross','max_cross_stop_distance','reenter_after_stop','trail_activate_pct','big_candle_pct','breakeven_floor','entry_mode','breakout_bars','max_dist_atr','sl_atr','activate_r','trail_mode','trail_atr','swing_bars','swing_buffer_mode','swing_buffer_value','swing_trend_bar_only','swing_min_body_atr'];
 export const pickStrategyParameters = values => Object.fromEntries(
     strategyParameterKeys.filter(key => values[key] !== undefined).map(key => [key, values[key]])
 );
@@ -175,6 +175,58 @@ export function buildStrategyParameters(strategyType, values) {
         }
         if (typeof params.breakeven_floor !== 'boolean') {
             throw new Error('保本底线开关必须为布尔值');
+        }
+      } else if (strategyType === 'MA20MA55ATRChandelierStrategy' || strategyType === 'MA20MA55BreakoutSwingBullStrategy') {
+        const isSwingBullPreset = strategyType === 'MA20MA55BreakoutSwingBullStrategy';
+        params = {
+            entry_mode: values.entry_mode ?? 'breakout',
+            fast_period: Number(values.fast_period ?? 20),
+            slow_period: Number(values.slow_period ?? 55),
+            breakout_bars: Number(values.breakout_bars ?? 12),
+            atr_period: Number(values.atr_period ?? 14),
+            max_dist_atr: Number(values.max_dist_atr ?? 2.5),
+            sl_atr: Number(values.sl_atr ?? 2.0),
+            activate_r: Number(values.activate_r ?? 1.0),
+            trail_mode: values.trail_mode ?? (isSwingBullPreset ? 'swing' : 'chandelier'),
+            trail_atr: Number(values.trail_atr ?? 2.5),
+            swing_bars: Number(values.swing_bars ?? (isSwingBullPreset ? 1 : 4)),
+            swing_buffer_mode: values.swing_buffer_mode ?? 'atr',
+            swing_buffer_value: Number(values.swing_buffer_value ?? 0.3),
+            swing_trend_bar_only: values.swing_trend_bar_only ?? isSwingBullPreset,
+            swing_min_body_atr: Number(values.swing_min_body_atr ?? 0.0),
+            size_mode: 'fixed',
+            fixed_size: Number(values.fixed_size ?? DEFAULT_FIXED_LOTS),
+            margin_rate: marginRate,
+            contract_multiplier: contractMultiplier,
+        };
+        if (typeof params.swing_trend_bar_only !== 'boolean') {
+            throw new Error('仅顺向K线抬升开关必须为布尔值');
+        }
+        if (params.entry_mode !== 'breakout' && params.entry_mode !== 'crossover') {
+            throw new Error('入场模式必须为 breakout 或 crossover');
+        }
+        if (params.trail_mode !== 'chandelier' && params.trail_mode !== 'swing') {
+            throw new Error('移动止盈模式必须为 chandelier 或 swing');
+        }
+        if (!['atr', 'pct', 'points'].includes(params.swing_buffer_mode)) {
+            throw new Error('高低点外扩单位必须为 atr、pct 或 points');
+        }
+        if (!Number.isInteger(params.fast_period) || !Number.isInteger(params.slow_period)
+            || !Number.isInteger(params.breakout_bars) || !Number.isInteger(params.atr_period)
+            || !Number.isInteger(params.swing_bars) || !Number.isInteger(params.fixed_size)
+            || params.fast_period < 1 || params.slow_period < 1
+            || params.breakout_bars < 1 || params.atr_period < 1
+            || params.swing_bars < 1 || params.fixed_size < 1
+            || params.fast_period >= params.slow_period) {
+            throw new Error('周期、突破/高低点根数和手数须为正整数，且快线周期小于慢线周期');
+        }
+        if (!Number.isFinite(params.max_dist_atr) || params.max_dist_atr < 0
+            || !Number.isFinite(params.activate_r) || params.activate_r < 0
+            || !Number.isFinite(params.swing_buffer_value) || params.swing_buffer_value < 0
+            || !Number.isFinite(params.swing_min_body_atr) || params.swing_min_body_atr < 0
+            || !Number.isFinite(params.sl_atr) || params.sl_atr <= 0
+            || !Number.isFinite(params.trail_atr) || params.trail_atr <= 0) {
+            throw new Error('限追、激活、外扩和最小实体倍数须大于等于 0，止损与吊灯倍数须大于 0');
         }
       } else if (strategyType === 'MA20MA55CrossoverStrategy' || strategyType === 'MA20MA55PointExitStrategy' || isDirectionalMA55Strategy || isMA55144Strategy(strategyType) || strategyType === 'StockMA20MA55LongOnlyStrategy' || strategyType === 'MA20MA60CrossoverStrategy') {
         params = {

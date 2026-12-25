@@ -54,6 +54,56 @@ test('20/55 percentage big-candle trailing strategy retains defaults, fixed sizi
     }
     assert.throws(()=>buildStrategyParameters(name,{...defaults,fast_period:55,slow_period:55}));
 });
+
+test('20/55 ATR chandelier strategy retains defaults, fixed sizing and validation',()=>{
+    const name='MA20MA55ATRChandelierStrategy';
+    const defaults=defaultStrategyParameters(name);
+    assert.equal(defaults.entry_mode,'breakout');
+    assert.equal(defaults.fast_period,20); assert.equal(defaults.slow_period,55);
+    assert.equal(defaults.breakout_bars,12); assert.equal(defaults.atr_period,14);
+    assert.equal(defaults.max_dist_atr,2.5); assert.equal(defaults.sl_atr,2.0);
+    assert.equal(defaults.activate_r,1.0); assert.equal(defaults.trail_atr,2.5);
+    assert.equal(defaults.trail_mode,'chandelier'); assert.equal(defaults.swing_bars,4);
+    assert.equal(defaults.swing_buffer_mode,'atr'); assert.equal(defaults.swing_buffer_value,0.3);
+    const params=buildStrategyParameters(name,{...defaults,entry_mode:'crossover',breakout_bars:8,
+        max_dist_atr:0,activate_r:0,trail_mode:'swing',trail_atr:2.0,swing_bars:3,
+        swing_buffer_mode:'pct',swing_buffer_value:0.3,fixed_size:3,size_mode:'equity_percent'});
+    assert.equal(params.entry_mode,'crossover'); assert.equal(params.breakout_bars,8);
+    assert.equal(params.max_dist_atr,0); assert.equal(params.activate_r,0);
+    assert.equal(params.trail_mode,'swing'); assert.equal(params.swing_bars,3);
+    assert.equal(params.swing_buffer_mode,'pct'); assert.equal(params.swing_buffer_value,0.3);
+    assert.equal(params.trail_atr,2.0); assert.equal(params.fixed_size,3);
+    assert.equal(params.size_mode,'fixed');
+    assert.deepEqual(pickStrategyParameters({entry_mode:'breakout',breakout_bars:12,max_dist_atr:2.5,sl_atr:2,activate_r:1,trail_mode:'swing',trail_atr:2.5,swing_bars:4,swing_buffer_mode:'points',swing_buffer_value:4}),
+        {entry_mode:'breakout',breakout_bars:12,max_dist_atr:2.5,sl_atr:2,activate_r:1,trail_mode:'swing',trail_atr:2.5,swing_bars:4,swing_buffer_mode:'points',swing_buffer_value:4});
+    assert.throws(()=>buildStrategyParameters(name,{...defaults,entry_mode:'bad'}));
+    assert.throws(()=>buildStrategyParameters(name,{...defaults,trail_mode:'bad'}));
+    assert.throws(()=>buildStrategyParameters(name,{...defaults,swing_buffer_mode:'bad'}));
+    assert.throws(()=>buildStrategyParameters(name,{...defaults,swing_bars:0}));
+    assert.throws(()=>buildStrategyParameters(name,{...defaults,swing_buffer_value:-1}));
+    assert.throws(()=>buildStrategyParameters(name,{...defaults,swing_trend_bar_only:'yes'}));
+    assert.throws(()=>buildStrategyParameters(name,{...defaults,swing_min_body_atr:-0.1}));
+    assert.throws(()=>buildStrategyParameters(name,{...defaults,sl_atr:0}));
+    assert.throws(()=>buildStrategyParameters(name,{...defaults,trail_atr:0}));
+    assert.throws(()=>buildStrategyParameters(name,{...defaults,breakout_bars:0}));
+
+    const preset='MA20MA55BreakoutSwingBullStrategy';
+    const pDefaults=defaultStrategyParameters(preset);
+    assert.equal(pDefaults.trail_mode,'swing');
+    assert.equal(pDefaults.swing_bars,1);
+    assert.equal(pDefaults.swing_buffer_mode,'atr');
+    assert.equal(pDefaults.swing_buffer_value,0.3);
+    assert.equal(pDefaults.swing_trend_bar_only,true);
+    assert.equal(pDefaults.swing_min_body_atr,0);
+    const built=buildStrategyParameters(preset,{});
+    assert.equal(built.trail_mode,'swing');
+    assert.equal(built.swing_bars,1);
+    assert.equal(built.swing_trend_bar_only,true);
+    assert.equal(built.swing_min_body_atr,0);
+    const builtFiltered=buildStrategyParameters(preset,{swing_min_body_atr:0.5});
+    assert.equal(builtFiltered.swing_min_body_atr,0.5);
+    assert.equal(built.size_mode,'fixed');
+});
 import assert from 'node:assert/strict';
 import { defaultStrategyParameters, configuredStrategyValues, buildStrategyParameters, pickStrategyParameters, strategyOptions } from '../src/utils/backtestStrategies.js';
 import { createBacktestTask } from '../src/utils/backtestTask.js';
