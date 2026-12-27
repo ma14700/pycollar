@@ -648,8 +648,13 @@ class DualTfCrossBacktestRequest(BaseModel):
 
 @app.get('/api/strategy/position-chart')
 def position_chart(symbol: str = Query(pattern=r'^[A-Z]{1,6}\d{2}(0[1-9]|1[0-2])$'),
-                   provider: Literal['tqsdk','gm','tdx'] = 'tqsdk', local_only: bool = False):
+                   provider: Literal['tqsdk','gm','tdx'] = 'tqsdk', local_only: bool = False,
+                   entry_time: str | None = None, saved_until: str | None = None):
     try:
+        if entry_time or saved_until:
+            if not (entry_time and saved_until):
+                raise ValueError('回看需要开仓和行情截止时间')
+            return watch_chart(symbol, provider, True, entry_time=entry_time, saved_until=saved_until)
         return watch_chart(symbol, provider, local_only)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from None
@@ -709,6 +714,20 @@ def practice_history(book_id: int, db: Session = Depends(get_db)):
 def practice_append(book_id: int, payload: PracticeOrder, db: Session = Depends(get_db)):
     entry = payload.model_dump(exclude={'request_id', 'local_only'})
     return trade_data(append_trade(db, book_id, str(payload.request_id), entry))
+
+
+@app.get('/api/practice/{book_id}/trades/{trade_id}/chart')
+def practice_chart(book_id: int, trade_id: int, db: Session = Depends(get_db)):
+    row = db.query(PracticeTrade).filter_by(book_id=book_id, id=trade_id).first()
+    if not row:
+        raise HTTPException(404, '找不到该笔练习')
+    entry, outcome = row.entry, row.outcome
+    try:
+        chart = watch_chart(entry['symbol'], entry['provider'], local_only=True,
+                            saved_until=outcome['updated'], entry_time=entry['entry_time'])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return chart
 
 
 @app.post('/api/practice/{book_id}/trades/{trade_id}/refresh')

@@ -28,3 +28,27 @@ export function readWindow(instance) {
   const {startValue, endValue} = dataZoom[0];
   return [xAxis[0].data[startValue], xAxis[0].data[endValue]];
 }
+
+export function tradeWindow(times, entry, exit) {
+  if(!times.length)return [];
+  const first=Math.max(0,times.findLastIndex(t=>t<=entry));
+  const last=exit?Math.max(first,times.findLastIndex(t=>t<=exit)):times.length-1;
+  return [times[Math.max(0,first-8)],times[Math.min(times.length-1,last+3)]];
+}
+
+export function watchKeyStep(event, review=false) {
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey ||
+      event.metaKey || event.shiftKey) return 0;
+  const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+  if (!step || (!review&&event.target?.closest?.('[role="dialog"]')) || event.target?.closest?.(
+    'input,textarea,select,[contenteditable],[role="combobox"],[role="slider"],[role="menu"],[role="listbox"],[role="tablist"],[role="radiogroup"],[role="spinbutton"],[role="switch"]'
+  )) return 0;
+  return step;
+}
+
+export function stepWatchWindow(chart, times, range, step) {
+  const {startValue, endValue} = watchZoom(times, range)[0];
+  if (startValue + step < 0 || endValue + step >= times.length) return;
+  chart.dispatchAction({type:'dataZoom', dataZoomIndex:0,
+    startValue:startValue + step, endValue:endValue + step});
+}

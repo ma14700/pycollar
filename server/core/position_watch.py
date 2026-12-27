@@ -77,25 +77,58 @@ def last_scheduled_close(symbol, now):
     return max(closes)
 
 
-def watch_chart(symbol, provider, local_only=False):
-    now = pd.Timestamp.now(tz='Asia/Shanghai').tz_localize(None)
+def trading_hour_start(time, symbol):
+    return next((start for start, _, sections in trading_hour_windows(time, time, symbol)
+                 if any(a <= time < b for a, b in sections)), None)
+
+
+def watch_chart(symbol, provider, local_only=False, *, saved_until=None, entry_time=None):
+    now = pd.Timestamp(saved_until) if saved_until else pd.Timestamp.now(tz='Asia/Shanghai').tz_localize(None)
     # Rolling feeds may have fewer than 240 days. Only require recent coverage;
     # validate actual indicator warmup separately below.
     end = min(now, pd.Timestamp('20'+symbol[-4:]+'01'))
     required = str((end - pd.Timedelta(days=10)).date())
-    raw, cached = load_minutes(symbol, provider, chart_start(symbol, now), required, local_only)
+    start = chart_start(symbol, now)
+    if entry_time:
+        start = min(start, str((pd.Timestamp(entry_time)-pd.Timedelta(days=165)).date()))
+    raw, cached = load_minutes(symbol, provider, start, required, local_only)
     if raw is None:
+        if saved_until:
+            raise ValueError('本地行情缺少开仓时段，请先刷新原合约行情')
         return None
+    if saved_until:
+        raw = raw.copy()
+        raw.index = beijing_index(raw.index)
+        raw = raw.loc[raw.index+pd.Timedelta(minutes=5) <= now].sort_index()
+        if raw.empty or raw.index[-1]+pd.Timedelta(minutes=5) < now:
+            raise ValueError('本地行情未覆盖保存时刻，请先刷新原合约行情')
     try:
         bars = watch_hours(raw, symbol, provider, now)
     except ValueError:
-        if local_only:
+        if local_only and not saved_until:
             return None
         raise
+    confirmed = bars.bar_end.iloc[-1] if len(bars) else None
+    if saved_until and confirmed is not None and confirmed < now:
+        # A saved five-minute stop can fall inside an unfinished hour. Draw only
+        # its observed portion and never attach that fill to the preceding hour.
+        last = raw.index[-1]
+        if last >= confirmed:
+            opening = trading_hour_start(last, symbol)
+            if opening is None or opening not in raw.index:
+                raise ValueError('未完成小时线缺少起始行情，无法回看')
+            tail = raw.loc[opening:]
+            bars.loc[opening, ['Open','Close','Low','High','bar_end']] = [
+                tail.Open.iloc[0], tail.Close.iloc[-1], tail.Low.min(), tail.High.max(), now]
     if len(bars) <= 145:
-        if local_only:
+        if local_only and not saved_until:
             return None
         raise ValueError('合约历史不足146根小时线，请换合约或行情源')
+    if entry_time:
+        entry = pd.Timestamp(entry_time)
+        opening = trading_hour_start(entry, symbol)
+        if opening not in bars.index[145:] or entry >= bars.at[opening, 'bar_end']:
+            raise ValueError('本地行情缺少开仓时段，请先刷新原合约行情')
     dif, dea = macd(bars.Close)
     averages = [bars.Close.rolling(n).mean() for n in (20,55,144)]
     indicators = pd.concat([*averages, dif, dea, 2*(dif-dea), wilder_atr(bars, 14)], axis=1)
@@ -110,7 +143,7 @@ def watch_chart(symbol, provider, local_only=False):
                 hour_ends=bars.bar_end.dt.strftime('%Y-%m-%d %H:%M').tolist(),
                 warmup=bars[['Open','Close','Low','High']].iloc[:145].values.tolist(),
                 current=bool(updated >= last_scheduled_close(symbol, now)),
-                confirmed=bars.bar_end.iloc[-1].strftime('%Y-%m-%d %H:%M'),
+                confirmed=confirmed.strftime('%Y-%m-%d %H:%M'),
                 bars=[[t, *values] for t, values in zip(rows.index.strftime('%Y-%m-%d %H:%M'), rows.values.tolist())])
 
 
@@ -141,8 +174,7 @@ def replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reen
     raw = raw.copy()
     raw.index = beijing_index(raw.index)
     raw = raw.sort_index().loc[lambda df: df.index + pd.Timedelta(minutes=5) <= now]
-    first = next((start for start, _, sections in trading_hour_windows(entry, entry, symbol)
-                  if any(a <= entry < b for a, b in sections)), None)
+    first = trading_hour_start(entry, symbol)
     if first is None or (first.weekday() >= 5 and first.hour >= 9):
         raise ValueError('开仓时间不在该合约交易时段，请按北京时间填写实际成交时间')
     if bars is None:

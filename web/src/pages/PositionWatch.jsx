@@ -5,11 +5,13 @@ import { ReloadOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import api from '../utils/api';
 import PracticeBook from './PracticeBook';
+import WatchSession from './WatchSession';
+import {sessionTrade,addTrade} from '../utils/watchSession';
 import {practiceError} from '../utils/practiceError';
 import WatchDaily from './WatchDaily';
 import {randomId} from '../utils/randomId';
 import ThemedChart from '../components/ThemedChart';
-import { initialWindow, readWindow, refreshedWindow, watchZoom } from '../utils/watchViewport';
+import { initialWindow, readWindow, refreshedWindow, watchZoom, watchKeyStep, stepWatchWindow, tradeWindow } from '../utils/watchViewport';
 import {watchMarkers} from '../utils/watchMarkers';
 import { getChartPalette } from '../utils/chartTheme';
 import { useTheme } from '../context/ThemeContext';
@@ -77,12 +79,12 @@ function Editor({value, save, cancel}) {
   </Modal>;
 }
 
-function Chart({bars,p,result,pick,dailyRef}) {
+function Chart({bars,p,result,pick,dailyRef,reviewRange}) {
   const {isDark}=useTheme();
   const colors=getChartPalette(isDark);
-  const times=bars.map(b=>b[0]);
+  const times=React.useMemo(()=>bars.map(b=>b[0]),[bars]);
   const viewport=React.useRef(null);
-  if(!viewport.current)viewport.current=initialWindow(times,p.entry_time);
+  if(!viewport.current)viewport.current=reviewRange||initialWindow(times,p.entry_time);
   const previousEnd=React.useRef(times.at(-1));
   const range=refreshedWindow(times,viewport.current,previousEnd.current,p.entry_time);
   useEffect(()=>{
@@ -94,6 +96,19 @@ function Chart({bars,p,result,pick,dailyRef}) {
   },[times,range,dailyRef]);
   const stops=new Map(result?.stops);
   const chartRef=React.useRef(null);
+  useEffect(()=>{
+    // Native key repeat drives continuous movement. The existing datazoom listener
+    // updates the daily chart and viewport without changing the selected fill.
+    function onKeyDown(event){
+      const step=watchKeyStep(event,!!reviewRange);
+      const chart=chartRef.current;
+      if(!step||!chart||chart.isDisposed()||(!reviewRange&&document.querySelector('[role="dialog"][aria-modal="true"]')?.getClientRects().length))return;
+      event.preventDefault();
+      stepWatchWindow(chart,times,viewport.current,step);
+    }
+    window.addEventListener('keydown',onKeyDown);
+    return ()=>window.removeEventListener('keydown',onKeyDown);
+  },[times,reviewRange]);
   const markers=watchMarkers(times,result);
   const index=times.findLastIndex(t=>t<=p.entry_time);
   const points=[];
@@ -105,7 +120,7 @@ function Chart({bars,p,result,pick,dailyRef}) {
     const y=exit?m.price:bars[m.index][above?4:3];
     points.push({coord:[m.index,y],symbol:exit?'circle':'diamond',symbolSize:minor?9:14,
       itemStyle:{color:m.color,borderColor:'#fff',borderWidth:1.5},
-      label:{show:!minor,formatter:m.label+' '+m.price,position:above?'top':'bottom',distance:6,
+      label:{show:!minor,formatter:()=>m.label,lineHeight:16,position:above?'top':'bottom',distance:6,
         color:'#fff',fontSize:11,fontWeight:600,backgroundColor:m.color,borderRadius:4,padding:[5,7]}});
     if(!minor)guides.push({xAxis:m.index,label:{show:false},lineStyle:{type:'dashed',width:1.5,color:m.color,opacity:0.65}});
   });
@@ -120,7 +135,7 @@ function Chart({bars,p,result,pick,dailyRef}) {
     animation:false,grid:[{top:60,left:12,right:76},{left:12,right:76,bottom:67}],legend:{top:0,type:'scroll'},
     tooltip:{trigger:'axis',confine:true,extraCssText:'max-width:360px;white-space:normal;',axisPointer:{type:'cross'},formatter:items=>{
       const b=bars[items[0]?.dataIndex];
-      const reasons=markers.filter(m=>m.time===b?.[0]).flatMap(m=>[m.label,...m.details.filter(Boolean)]);
+      const reasons=markers.filter(m=>m.time===b?.[0]).flatMap(m=>[m.label.replace('\n','<br/>'),...m.details.filter(Boolean)]);
       return b?[b[0],'开 '+b[1]+' 收 '+b[2],'高 '+b[4]+' 低 '+b[3],'MA20 / 55 / 144',b.slice(5,8).join(' / '),'DIF '+b[8]+' DEA '+b[9],'MACD '+b[10]+' ATR14 '+b[11],'当根有效保护价 '+fmt(stops.get(b[0])),...reasons].join('<br/>'):'';
     }},
     dataZoom:watchZoom(times,range),
@@ -151,21 +166,76 @@ function Chart({bars,p,result,pick,dailyRef}) {
       const pixel=[e.offsetX,e.offsetY];
       if(instance.containPixel({gridIndex:0},pixel)){
         const i=Math.round(instance.convertFromPixel({gridIndex:0},pixel)[0]);
-        latest.current(i);
+        latest.current?.(i);
       }
     });
   },[dailyRef]);
   return <>
-    {markers.length>0&&<Space wrap size={6} style={{marginBottom:8}}>
+    {(reviewRange||markers.length>0)&&<Space wrap size={6} style={{marginBottom:8}}>
       <Typography.Text type="secondary">点击定位</Typography.Text>
+      {reviewRange&&<>
+        <Button size="small" onClick={()=>{
+          const chart=chartRef.current;
+          if(chart&&!chart.isDisposed())chart.dispatchAction({type:'dataZoom',dataZoomIndex:0,
+            startValue:times.indexOf(reviewRange[0]),endValue:times.indexOf(reviewRange[1])});
+        }}>整笔交易</Button>
+        <Button size="small" disabled={index<0} onClick={()=>{
+          const chart=chartRef.current;
+          if(index<0||!chart||chart.isDisposed())return;
+          chart.dispatchAction({type:'dataZoom',dataZoomIndex:0,startValue:Math.max(0,index-55),endValue:index});
+          dailyRef.current?.observe(times[index],true);
+        }}>回到开仓</Button>
+      </>}
       {markers.filter(m=>m.kind!=='move').map(m=><Button size="small" key={m.kind}
         onClick={()=>locate(m.index)} style={{color:isDark?undefined:m.color,borderLeft:'4px solid '+m.color}}>
-        {m.label} {(m.kind==='exit'?result.exit.time:m.time).slice(5)} · {m.price}
+        {(m.kind==='exit'?result.exit.time:m.time).slice(5)} · {m.label.replace('\n',' · ')}
       </Button>)}
     </Space>}
     <ThemedChart option={option} atr={{period:14,values:bars.map(b=>b[11])}} height="clamp(510px,66vh,820px)" onChartReady={ready}/>
-    {markers.length>0&&<div>◆ 标在启动或提供保护价的 K 线上，收盘确认后下根生效。● 标在实际触发离场的时段。</div>}
+    {markers.length>0&&<div>◆ 触发价用于启动跟踪，绿色阶梯线表示当根有效保护价。移损收盘确认，下根生效。● 表示实际离场时段。</div>}
   </>;
+}
+
+function PracticeReview({row}){
+  const dailyRef=React.useRef(null);
+  const [info,setInfo]=useState(row.snapshot??null);
+  const [error,setError]=useState('');
+  const [attempt,setAttempt]=useState(0);
+  useEffect(()=>{
+    if(row.snapshot)return;
+    const controller=new AbortController();
+    setError('');
+    const url=row.book_id?'/api/practice/'+row.book_id+'/trades/'+row.id+'/chart':'/api/strategy/position-chart';
+    const params=row.book_id?undefined:{symbol:row.entry.symbol,provider:row.entry.provider,
+      entry_time:row.entry.entry_time,saved_until:row.outcome.updated,local_only:true};
+    api.get(url,{params,signal:controller.signal,timeout:90000})
+      .then(r=>{if(!controller.signal.aborted)setInfo(r.data)})
+      .catch(e=>{
+        if(!controller.signal.aborted)setError(typeof e.response?.data?.detail==='string'
+          ?e.response.data.detail:'读取历史 K 线失败，请检查服务后重试。');
+      });
+    return ()=>controller.abort();
+  },[row,attempt]);
+  if(error)return <Alert showIcon type="warning" message={error}
+    action={<Button onClick={()=>setAttempt(n=>n+1)}>重试</Button>}/>;
+  if(!info)return <Card loading/>;
+  if(!info.bars?.length)return <Alert type="warning" message="没有可回看的 K 线"/>;
+  const {entry,outcome}=row;
+  const range=tradeWindow(info.bars.map(b=>b[0]),entry.entry_time,outcome.exit?.time);
+  return <Row gutter={[12,12]} style={{marginBottom:16}}>
+    <Col xs={24} lg={16}>
+      <Chart bars={info.bars} p={entry} result={outcome} dailyRef={dailyRef} reviewRange={range}
+        pick={i=>{if(info.bars[i])dailyRef.current?.observe(info.bars[i][0])}}/>
+      <Typography.Text type="secondary">只读回看 · ← → 逐根移动，点击 K 线同步日线。行情截至 {info.updated}，不新增交易。</Typography.Text>
+    </Col>
+    <Col xs={24} lg={8}>
+      <WatchDaily ref={dailyRef} info={info} initialTime={range[1]}/>
+      <Card size="small" title="保护价路径">
+        {outcome.events.filter(e=>e.action.includes('初始止损')||e.action.includes('下根生效')).map(e=>
+          <div key={e.time+e.action}>{e.time.slice(5)} · {e.action.split(' · ')[0]} <b>{e.price}</b></div>)}
+      </Card>
+    </Col>
+  </Row>;
 }
 
 function Result({data,p}){
@@ -183,7 +253,7 @@ function Result({data,p}){
     <Row gutter={[10,12]} style={{marginTop:12}}>
       {[[exit?'最后保护价':'有效止损价',protection],
         ['移动止盈价',moving?protection:started?'等待收紧':'未启动'],
-        ['初始止损',data.initial],['信号 ATR14',fmt(data.atr)],['2% 保本触发',data.guard],[data.trail_activate_pct+'% 结构启动',data.trail],
+        ['初始止损',data.initial],['信号 ATR14',fmt(data.atr)],['2% 保本触发',data.guard],[data.trail_activate_pct+'% 跟踪触发价（非止损价）',data.trail],
         ...(data.trail_activate_pct!==5?[['5% 参考价（不触发）',data.reference5]]:[]),
         ['大K线门槛（含跳空）',data.big_candle_pct+'%'],['最高浮盈幅度（已确认）',fmt(data.best/p.price*100)+'%'],
         ['最近5分钟收盘',data.last],[exit?'参考盈亏（元）':'参考浮盈亏（元）',amount(exit?.price??data.last)]].map(([label,x])=>
@@ -201,7 +271,10 @@ function Result({data,p}){
   </>;
 }
 
-function Tracker({config,record,save,practice,book,saving,setSaving}){
+function Tracker({config,record,save,practice,book,saving,setSaving,remember}){
+  const opening=React.useRef(null);
+  useEffect(()=>()=>{if(opening.current)setSaving(false)},[setSaving]);
+  const trackingId=React.useRef(null);
   const [p,setP]=useState(record||config);
   const [saved,setSaved]=useState(null);
   const [revealed,setRevealed]=useState(false);
@@ -268,6 +341,9 @@ function Tracker({config,record,save,practice,book,saving,setSaving}){
         if(!signal.aborted){
           if(result.trail_activate_pct==null)throw new Error('old-api');
           setData(result);
+          if(opening.current===order){
+            remember({...order,id:trackingId.current},result,info);
+          }
         }
       }catch(e){
         if(signal.aborted)return;
@@ -276,20 +352,28 @@ function Tracker({config,record,save,practice,book,saving,setSaving}){
           ?'当前后端不支持此策略版本，请使用已更新的持仓跟踪服务。':typeof msg==='string'?msg:'持仓回放失败，请核对合约和开仓时间');
         setData(null);
       }finally{
-        if(!signal.aborted)setReplaying(false);
+        if(!signal.aborted){
+          setReplaying(false);
+          if(opening.current===order){opening.current=null;setSaving(false)}
+        }
       }
     }
     replay();
     return ()=>controller.abort();
-  },[order,info,practice]);
+  },[order,info,practice,remember,setSaving]);
   async function enter(s,retry){
     if(saving)return;
     setData(null);setReplayError('');
-    if(!practice){setP({...p,side:s});return}
+    if(!practice){
+      trackingId.current=randomId();
+      opening.current={...p,side:s,id:undefined};
+      setSaving(true);setP(opening.current);return;
+    }
     const request=retry||{...p,side:s,request_id:randomId()};
     setSaving(true);setRevealed(false);
     try{
       const {data:row}=await api.post('/api/practice/'+book.id+'/trades',request,{timeout:90000});
+      remember({...p,side:s,id:request.request_id},row.outcome,info,book);
       setP({...p,side:s});setSaved(row);setPending(null);
     }catch(e){
       if(!e.response||e.response.status>=500)setPending(request);
@@ -309,7 +393,7 @@ function Tracker({config,record,save,practice,book,saving,setSaving}){
       change({entry_time:b[0],price:b[1],id:undefined,reentered:false});
     }
   }
-  const valid=!!p.entry_time&&p.price>0&&p.lots>=1&&p.tick>0&&(!practice||!!book&&!saved&&!saving&&!pending);
+  const valid=!!info&&!saving&&!!p.entry_time&&p.price>0&&p.lots>=1&&p.tick>0&&(!practice||!!book&&!saved&&!pending);
   return <>
     <Space wrap style={{marginBottom:10}}>
       <Tag color="blue">{symbol} · 60 分钟</Tag>
@@ -327,7 +411,7 @@ function Tracker({config,record,save,practice,book,saving,setSaving}){
       <Col xs={24} lg={16}>
         <Card size="small" title="点击 K 线选择开仓位置" extra={<Tag>北京时间</Tag>}>
           {bars?<Chart bars={bars} p={p} result={data} pick={pick} dailyRef={dailyRef}/>:<Empty style={{margin:'140px auto'}} description={busy?'正在加载合约 K 线…':'暂无图形'}/>}
-          <Typography.Text type="secondary">滚轮缩放，拖动查看后续走势。点选开仓不会移动图表。按所选 K 线开盘成交，ATR 取上一根收盘值。绿色阶梯线为当根有效保护价。</Typography.Text>
+          <Typography.Text type="secondary"><kbd>←</kbd> 后退一根，<kbd>→</kbd> 前进一根，按住连续移动。滚轮缩放，拖动浏览。按所选 K 线开盘成交，ATR 取上一根收盘值。绿色阶梯线为当根有效保护价。</Typography.Text>
         </Card>
       </Col>
       <Col xs={24} lg={8}>
@@ -347,7 +431,7 @@ function Tracker({config,record,save,practice,book,saving,setSaving}){
             {practice?<>{saved?<><Alert type="success" showIcon message={'已存入「'+book.name+'」'} description={'初始止损 '+saved.outcome.initial+' · 保本触发 '+saved.outcome.guard+' · 结构启动 '+saved.outcome.trail+'。点选其他 K 线继续练习。'}/>
               <Button block onClick={()=>{setRevealed(!revealed);setData(revealed?null:saved.outcome)}}>{revealed?'隐藏本笔结果':'查看本笔结果'}</Button>
               {data&&<Result data={data} p={p}/>}</>:<Typography.Text type="secondary">{saving?'正在回放并保存…':!book?'请先选择练习记录或输入名称保存。':'点击开多或开空，自动保存本次模拟交易。结果默认隐藏。'}</Typography.Text>}</>:
-              data?<><Result data={data} p={p}/><Button block onClick={()=>save({...p,id:p.id||String(Date.now())})}>{p.id?'更新跟踪记录':'保存到跟踪列表'}</Button></>:
+              data?<><Result data={data} p={p}/><Button block onClick={()=>save({...p,id:p.id||trackingId.current||randomId()})}>{p.id?'更新跟踪记录':'保存到跟踪列表'}</Button></>:
               <Typography.Text type="secondary">{side&&replaying?'正在逐根回放…':'选择方向后，回放至最新行情。仅模拟，不发送委托。'}</Typography.Text>}
           </Space>
         </Card>
@@ -369,6 +453,12 @@ function defaultMonth(){
 }
 
 export default function PositionWatch(){
+  const [session,setSession]=useState([]);
+  const [revision,setRevision]=useState(0);
+  const remember=React.useCallback((entry,result,snapshot,source)=>{
+    const row=sessionTrade(entry,result,snapshot,source);
+    setSession(old=>addTrade(old,row));
+  },[]);
   const [practice,setPractice]=useState(false);
   const [book,setBook]=useState(null);
   const [saving,setSaving]=useState(false);
@@ -425,21 +515,26 @@ export default function PositionWatch(){
         <Select disabled={saving} options={providers} value={provider} onChange={v=>{setProvider(v);select(null)}}/>
         <Switch aria-label="练习模式" disabled={saving} checked={practice} onChange={v=>{select(null);setPractice(v)}}/>练习模式
         {!practice&&<>
-        <Select style={{width:285}} allowClear placeholder="已保存的持仓" value={record?.id}
+        <Select disabled={saving} style={{width:285}} allowClear placeholder="已保存的持仓" value={record?.id}
           options={list.map(p=>({value:p.id,label:title(p)}))} onChange={v=>select(list.find(p=>p.id===v)||null)}/>
         {record&&<>
-          <Button onClick={()=>setEditing(record)}>编辑记录</Button>
-          <Popconfirm title="移除本地记录？" onConfirm={()=>{update(list.filter(p=>p.id!==record.id));select(null)}}><Button danger>移除</Button></Popconfirm>
+          <Button disabled={saving} onClick={()=>setEditing(record)}>编辑记录</Button>
+          <Popconfirm disabled={saving} title="移除本地记录？" onConfirm={()=>{update(list.filter(p=>p.id!==record.id));select(null)}}><Button disabled={saving} danger>移除</Button></Popconfirm>
         </>}
-        <Button type="text" onClick={()=>setEditing({ ...config,id:'manual',side:1 })}>手动录入</Button>
+        <Button disabled={saving} type="text" onClick={()=>setEditing({ ...config,id:'manual',side:1 })}>手动录入</Button>
         </>}
       </Space>
     </Card>
-    {practice&&<PracticeBook book={book} select={setBook} disabled={saving}/>}
+    {practice&&<PracticeBook book={book} select={setBook} disabled={saving} Review={PracticeReview} revision={revision}/>}
     {monthError&&<Alert type="warning" message="合约列表暂不可用，可以直接输入四位年月。"/>}
-    {/^\d{2}(0[1-9]|1[0-2])$/.test(month)?<Tracker key={JSON.stringify([provider,symbol,record,practice,practice&&book?.id])} config={config} record={record} save={save} practice={practice} book={book} saving={saving} setSaving={setSaving}/>:
+    {/^\d{2}(0[1-9]|1[0-2])$/.test(month)?<Tracker key={JSON.stringify([provider,symbol,record,practice,practice&&book?.id])} config={config} record={record} save={save} practice={practice} book={book} saving={saving} setSaving={setSaving} remember={remember}/>:
       <Alert type="info" message="请选择具体合约或输入四位年月，如 2705"/>}
     <Typography.Paragraph type="secondary" style={{marginTop:12}}>请核对合约和最小变动价位。按已完成 5 分钟线检查触价，时间标为该线起点。仅供回放，未计费用和滑点。{practice?'练习记录保存在项目数据库，同名可跨合约续记。':'普通跟踪记录只存本机浏览器。'}</Typography.Paragraph>
+    <WatchSession rows={session} book={book} tracked={list} track={entry=>update([entry,...list])} Review={PracticeReview}
+      onSaved={(key,name)=>{
+        setSession(old=>old.map(r=>r.key===key?{...r,books:[...r.books,name]}:r));
+        setRevision(n=>n+1);
+      }}/>
     {editing&&<Editor value={editing} cancel={()=>setEditing(null)} save={v=>save({...v,id:v.id==='manual'?String(Date.now()):v.id})}/>}
   </>;
 }

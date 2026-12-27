@@ -41,6 +41,50 @@ class PositionWatchTest(unittest.TestCase):
             self.assertAlmostEqual(last[10], 2*(last[8]-last[9]), delta=.0003)
             self.assertEqual(last[11], 1)
 
+    def test_practice_chart_uses_only_data_available_at_save(self):
+        raw = self.raw.assign(Volume=1., OpenInterest=2.)
+        raw.loc['2026-03-06 09:05','High']=199
+        raw.loc['2026-03-06 09:10','High']=299
+        with (TemporaryDirectory() as folder,
+              patch('server.core.market_cache.CACHE_DB_PATH', Path(folder)/'test.db'),
+              patch('server.core.position_watch.fetch_data') as vendor,
+              patch('server.core.position_watch.MarketCache.latest_minutes', return_value=raw)):
+            chart=watch_chart('JM2605','tqsdk',True,saved_until='2026-03-06 09:10',entry_time='2026-03-06 09:00')
+            self.assertEqual(chart['bars'][-1][0],'2026-03-06 09:00')
+            self.assertEqual(chart['bars'][-1][4],199)
+            self.assertEqual(chart['hour_ends'][-1],'2026-03-06 09:10')
+            vendor.assert_not_called()
+
+    def test_saved_chart_intrabar_entry_and_exclusive_end(self):
+        raw = self.raw.assign(Volume=1., OpenInterest=2.)
+        raw.index = raw.index.tz_localize('Asia/Shanghai').tz_convert('UTC')
+        with (TemporaryDirectory() as folder,
+              patch('server.core.market_cache.CACHE_DB_PATH', Path(folder)/'test.db'),
+              patch('server.core.position_watch.load_minutes', return_value=(raw,True))):
+            def review(time):
+                return watch_chart('JM2605','tqsdk',True,saved_until='2026-03-06 11:15',
+                                   entry_time='2026-03-06 '+time)
+            for time in ('09:15','09:59','10:00'):
+                self.assertTrue(review(time)['bars'])
+            for time in ('10:20','11:15'):
+                with self.assertRaisesRegex(ValueError,'缺少开仓时段'):
+                    review(time)
+
+    def test_partial_hour_ignores_data_before_current_session(self):
+        raw = self.raw.assign(Volume=1., OpenInterest=2.)
+        raw.loc['2026-03-05 22:05','High']=999
+        raw.index = raw.index.tz_localize('Asia/Shanghai')
+        from server.core.synthetic_hour import synthesize_hour
+        hours = synthesize_hour(raw,'JM2605',now=pd.Timestamp('2026-03-05 22:00'))
+        with (patch('server.core.position_watch.load_minutes', return_value=(raw,True)),
+              patch('server.core.position_watch.watch_hours', return_value=hours)):
+            result=watch_chart('JM2605','tqsdk',True,saved_until='2026-03-06 09:20',entry_time='2026-03-06 09:15')
+            self.assertEqual(result['bars'][-1][4],100.5)
+        with (patch('server.core.position_watch.load_minutes', return_value=(raw,True)),
+              patch('server.core.position_watch.watch_hours', return_value=hours.tail(10).copy())):
+            with self.assertRaisesRegex(ValueError,'历史不足'):
+                watch_chart('JM2605','tqsdk',True,saved_until='2026-03-06 09:20')
+
     def test_breakeven_at_close_only_and_touch_before_next_close(self):
         self.raw.loc['2026-03-06 09:55',['High','Close']] = [103,102]
         self.assertEqual(self.run_at('09:59')['stop'],99)

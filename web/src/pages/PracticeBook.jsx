@@ -4,7 +4,7 @@ import api from '../utils/api';
 
 import {practiceError} from '../utils/practiceError';
 
-function TradeDetail({row}){
+export function TradeDetail({row}){
   const {entry:p,outcome:r}=row;
   return <div style={{maxWidth:940}}>
     <Typography.Paragraph>
@@ -18,7 +18,8 @@ function TradeDetail({row}){
   </div>;
 }
 
-function History({book,close}){
+function History({book,close,Review}){
+  const [review,setReview]=useState(null);
   const [rows,setRows]=useState([]);
   const [busy,setBusy]=useState(true);
   const [error,setError]=useState('');
@@ -42,7 +43,19 @@ function History({book,close}){
   const closed=rows.filter(r=>r.outcome.exit);
   const wins=closed.filter(r=>r.pnl>0).length;
   const sum=list=>list.reduce((n,r)=>n+r.pnl,0);
-  return <Modal open width={1140} title={'练习明细 · '+book.name} footer={null} onCancel={close}>
+  return <Modal open width={review?'96vw':1140} title={'练习明细 · '+book.name} footer={null} onCancel={close}>
+    {review&&<>
+      <Space wrap style={{marginBottom:12}}>
+        <Button onClick={()=>setReview(null)}>← 返回明细</Button>
+        <b>{review.entry.symbol} · {review.entry.strategy} · {review.entry.side===1?'多':'空'} {review.entry.lots} 手</b>
+        <span>{review.entry.entry_time} 开仓 {review.entry.price} → {review.outcome.exit
+          ?review.outcome.exit.time+' 平仓 '+review.outcome.exit.price:'持仓中'}</span>
+        <Tag color={review.pnl>0?'red':review.pnl<0?'green':'default'}>{review.outcome.exit?'盈亏':'浮盈亏'} {review.pnl.toFixed(2)} 元</Tag>
+      </Space>
+      <Review key={review.id} row={review}/>
+      <TradeDetail row={review}/>
+    </>}
+    <div hidden={!!review}>
     <Space size="large" wrap style={{marginBottom:16}}>
       <Statistic title="总开仓" value={rows.length}/>
       <Statistic title="已平仓" value={closed.length}/>
@@ -52,7 +65,7 @@ function History({book,close}){
       <Statistic title="未平仓浮盈亏（元）" value={sum(rows)-sum(closed)} precision={2}/>
     </Space>
     {error&&<Alert type="error" message={error} action={<Button onClick={()=>setRetry(n=>n+1)}>重新读取</Button>}/>}
-    <Table size="small" loading={busy} rowKey="id" dataSource={rows} scroll={{x:980}}
+    <Table size="small" loading={busy} rowKey="id" dataSource={rows} scroll={{x:1090}}
       locale={{emptyText:'还没有交易，点选 K 线后开多或开空即可自动保存'}}
       expandable={{expandedRowRender:r=><TradeDetail row={r}/>,expandRowByClick:true}}
       columns={[
@@ -64,13 +77,16 @@ function History({book,close}){
         {title:'平仓时间',render:(_,r)=>r.outcome.exit?.time??'持仓中'},
         {title:'平仓 / 最新',render:(_,r)=>r.outcome.exit?.price??r.outcome.last},
         {title:'盈亏（元）',render:(_,r)=><Typography.Text style={{color:r.pnl>0?'#cf4149':r.pnl<0?'#08856b':undefined}}>{r.pnl.toFixed(2)}{!r.outcome.exit&&' 浮'}</Typography.Text>},
-        {title:'离场原因',render:(_,r)=>r.outcome.exit?.reason??<Button size="small" onClick={e=>{e.stopPropagation();refresh(r.id)}}>按缓存更新</Button>}
+        {title:'离场原因',render:(_,r)=>r.outcome.exit?.reason??<Button size="small" onClick={e=>{e.stopPropagation();refresh(r.id)}}>按缓存更新</Button>},
+        {title:'回看',width:104,fixed:'right',render:(_,r)=><Button size="small" type="primary" ghost
+          onClick={e=>{e.stopPropagation();setReview(r)}}>回看 K 线</Button>}
       ]}/>
     <Typography.Text type="secondary">点击行查看保护价与离场过程。每笔独立回放，按保存时的行情计算，未扣手续费和滑点。未平仓记录可在刷新相应合约后更新。</Typography.Text>
+    </div>
   </Modal>;
 }
 
-export default function PracticeBook({book,select,disabled}){
+export default function PracticeBook({book,select,disabled,Review,revision}){
   const [books,setBooks]=useState([]);
   const [name,setName]=useState('');
   const [busy,setBusy]=useState(false);
@@ -81,7 +97,7 @@ export default function PracticeBook({book,select,disabled}){
     api.get('/api/practice',{signal:c.signal}).then(r=>setBooks(r.data))
       .catch(e=>{if(!c.signal.aborted)setError(practiceError(e))});
     return ()=>c.abort();
-  },[]);
+  },[revision]);
   async function start(){
     if(!name.trim()||busy||disabled)return;
     setBusy(true);setError('');
@@ -104,6 +120,6 @@ export default function PracticeBook({book,select,disabled}){
       {book&&<Tag color="blue">当前记录 · {book.name}</Tag>}
     </Space>
     {error&&<Alert message={error} type="error"/>}
-    {show&&book&&<History book={book} close={()=>setShow(false)}/>}
+    {show&&book&&<History book={book} Review={Review} close={()=>setShow(false)}/>}
   </Card>;
 }

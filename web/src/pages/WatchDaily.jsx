@@ -6,11 +6,11 @@ import {getChartPalette} from '../utils/chartTheme';
 import {watchDaily} from '../utils/watchDaily';
 import {initialWindow} from '../utils/watchViewport';
 
-export default forwardRef(function WatchDaily({info,entry},ref){
+export default forwardRef(function WatchDaily({info,entry,initialTime},ref){
   const {isDark}=useTheme();
   const colors=getChartPalette(isDark);
   const [cursor,setCursor]=useState(()=>({
-    time:initialWindow(info.bars.map(b=>b[0]),entry)[1],atOpen:!!entry
+    time:initialTime??initialWindow(info.bars.map(b=>b[0]),entry)[1],atOpen:!!entry
   }));
   useImperativeHandle(ref,()=>({observe(time,atOpen=false){
     setCursor(old=>old.time===time&&old.atOpen===atOpen?old:{time,atOpen});

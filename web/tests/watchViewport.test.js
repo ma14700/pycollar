@@ -1,9 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as echarts from 'echarts';
-import {initialWindow, readWindow, refreshedWindow, watchZoom} from '../src/utils/watchViewport.js';
+import {initialWindow, readWindow, refreshedWindow, watchZoom, watchKeyStep, stepWatchWindow, tradeWindow} from '../src/utils/watchViewport.js';
 
 const times=Array.from({length:170},(_,i)=>new Date(Date.UTC(2026,8,1,i)).toISOString());
+
+test('saved trade overview includes entry and intrabar exit, or the last saved bar',()=>{
+  assert.deepEqual(tradeWindow(times,times[15],times[99].replace(':00:00',':30:00')),[times[7],times[102]]);
+  assert.deepEqual(tradeWindow(times,times[3]),[times[0],times.at(-1)]);
+  assert.deepEqual(tradeWindow([],times[3]),[]);
+  assert.deepEqual(tradeWindow(times,times[15],'2020'),[times[7],times[18]]);
+  const event={key:'ArrowRight',target:{closest:selector=>selector==='[role="dialog"]'}};
+  assert.equal(watchKeyStep(event),0);
+  assert.equal(watchKeyStep(event,true),1);
+});
+
+test('left/right support repeats and ignore form controls and shortcuts',()=>{
+  assert.equal(watchKeyStep({key:'ArrowLeft'}),-1);
+  assert.equal(watchKeyStep({key:'ArrowRight',repeat:true}),1);
+  for(const opts of [{target:{closest:()=>true}},{altKey:true},{ctrlKey:true},{isComposing:true},{defaultPrevented:true}]){
+    assert.equal(watchKeyStep({key:'ArrowRight',...opts}),0);
+  }
+});
 
 test('refresh follows only the latest window without a selected entry',()=>{
   const tail=[times[110],times[165]];
@@ -33,6 +51,14 @@ test('ECharts keeps dragged range on fill, replay and refreshed history',()=>{
     }
     draw(times);
     assert.deepEqual(readWindow(chart),[times[0],times[55]]);
+    const step=delta=>stepWatchWindow(chart,times,window,delta);
+    step(-1);
+    assert.deepEqual(window,[times[0],times[55]]);
+    step(1);step(1);step(-1);
+    assert.deepEqual(window,[times[1],times[56]]);
+    chart.dispatchAction({type:'dataZoom',dataZoomIndex:0,startValue:149,endValue:168});
+    step(1);step(1);
+    assert.deepEqual(window,[times[150],times[169]]);
     chart.dispatchAction({type:'dataZoom',dataZoomIndex:1,start:40,end:60});
     const dragged=readWindow(chart);
     assert.deepEqual(dragged,[times[68],times[101]]);
