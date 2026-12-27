@@ -1,4 +1,5 @@
 """Explicit contracts: five months before delivery through the preceding month's 23rd."""
+from .strategy_stage_guard import STAGE_C_STRATEGIES
 import datetime
 import re
 from zoneinfo import ZoneInfo
@@ -18,7 +19,8 @@ def contract_window(month):
     }
 
 
-def contract_scope(symbol, month, market_type='futures', data_provider='tqsdk', data_source='main', *, end_date=None):
+def contract_scope(symbol, month, market_type='futures', data_provider='tqsdk', data_source='main', *, end_date=None,
+                   strategy_name=None):
     if market_type != 'futures':
         raise ValueError('具体合约回测仅适用于期货')
     if data_provider not in ('tqsdk', 'gm', 'tdx') or data_source != 'main':
@@ -27,6 +29,17 @@ def contract_scope(symbol, month, market_type='futures', data_provider='tqsdk', 
     match = re.fullmatch(r'([A-Za-z]+)(0|\d{4})', symbol)
     if not match or match[2] not in ('0', month):
         raise ValueError('交易品种与所选合约月份不一致，请重新选择合约')
+    if strategy_name == 'MA20MA55Dual90Strategy' or strategy_name in STAGE_C_STRATEGIES:
+        if match[1].upper() == 'AG':
+            first = datetime.date.fromisoformat(window['start_date'])
+            window['start_date'] = datetime.date(first.year + (first.month + 1) // 12,
+                                                  (first.month + 1) % 12 + 1, 24).isoformat()
+        else:
+            window['start_date'] = window['start_date'][:8] + '24'
+    if (strategy_name == 'MA20MA55StageGuardStrategy' and match[1].upper() == 'JM'
+            and month[-2:] in ('01', '05', '09')):
+        # Non-overlapping review windows. The preceding bars still warm up indicators.
+        window['start_date'] = window['start_date'][:8] + '24'
     if end_date is not None:
         try:
             end = datetime.date.fromisoformat(end_date)

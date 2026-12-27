@@ -4,6 +4,7 @@ import numpy as np
 import datetime
 import logging
 from time import perf_counter
+from .strategy_stage_guard import STAGE_C_STRATEGIES
 from .data_loader import fetch_data
 from . import strategy
 from .parameters import execution_options, filter_strategy_params
@@ -89,7 +90,7 @@ class BacktestEngine:
         try:
             if contract_month:
                 contract_info = contract_scope(symbol, contract_month, market_type, data_provider, data_source,
-                                               end_date=contract_end_date)
+                                               end_date=contract_end_date, strategy_name=strategy_name)
                 symbol, start_date, end_date = (contract_info[key] for key in ('symbol', 'start_date', 'end_date'))
             initial_cash = float(initial_cash)
             if not np.isfinite(initial_cash) or initial_cash <= 0:
@@ -108,6 +109,18 @@ class BacktestEngine:
             return {"error": f"未在代码中找到策略类 '{strategy_name}'。"}
         
         StrategyClass = getattr(strategy, strategy_name)
+        dual90 = strategy_name == 'MA20MA55Dual90Strategy'
+        stage_c = strategy_name in STAGE_C_STRATEGIES
+        if stage_c:
+            strategy_params['reenter_after_stop'] = True
+        if dual90 or stage_c:
+            product = symbol.upper().rstrip('0123456789')
+            strategy_params.setdefault('price_tick', {'JM': 0.5, 'P': 2}.get(product, 1))
+        if dual90 or stage_c or strategy_name == 'MA20MA55StageGuardStrategy':
+            if period != '60' or market_type != 'futures':
+                return {'error': '分阶段保护仅支持期货60分钟周期'}
+            if max(delay_params.values()) > 1:
+                return {'error': '分阶段保护要求下一根开盘执行，请将开平仓延迟设为0'}
         use_quarter_protection = getattr(StrategyClass, 'intrabar_breakeven', False)
         try:
             options = execution_options(strategy_params)
@@ -143,7 +156,7 @@ class BacktestEngine:
                 as_of=as_of, history_start=history_start, max_history_bars=max_history_bars,
                 synthesize_60=synthesize_60, use_daily_macd=strategy_name == 'MA20MA60DailyMACDStrategy',
                 daily_history_start=daily_history_start,
-                use_quarter_protection=use_quarter_protection,
+                use_quarter_protection=use_quarter_protection, use_dual90=dual90,
             )
         except InsufficientMarketHistory as error:
             return {'error': str(error), **({'status': 'insufficient_history'} if scan_window is not None else {})}

@@ -158,7 +158,7 @@ class MA20MA55ATRChandelierStrategy(BaseStrategy):
     def _reset_position_state(self):
         """重置当前持仓的吊灯跟踪与初始风险状态。"""
         self.direction = 0
-        self.entry_price = None
+        self.trail_entry_price = None
         self.init_risk = None
         self.stop_price = None
         self.extreme = None
@@ -210,7 +210,7 @@ class MA20MA55ATRChandelierStrategy(BaseStrategy):
         stop = price - direction * risk
 
         self.direction = direction
-        self.entry_price = price
+        self.trail_entry_price = price
         self.init_risk = risk
         self.stop_price = stop
         self.extreme = price
@@ -376,7 +376,7 @@ class MA20MA55ATRChandelierStrategy(BaseStrategy):
 
         # 持仓期间：收盘后更新极值、激活状态与吊灯止盈位（供下一根 K 线生效）
         if self.position.size != 0:
-            if self.init_risk is None or self.entry_price is None:
+            if self.init_risk is None or self.trail_entry_price is None:
                 return
             atr_now = float(self.atr[0])
             if not (math.isfinite(atr_now) and atr_now > 0):
@@ -387,12 +387,12 @@ class MA20MA55ATRChandelierStrategy(BaseStrategy):
 
             if self.position.size > 0:
                 self.extreme = high_now if self.extreme is None else max(self.extreme, high_now)
-                if not self.trail_armed and (self.extreme - self.entry_price) >= activate_dist:
+                if not self.trail_armed and (self.extreme - self.trail_entry_price) >= activate_dist:
                     self.trail_armed = True
                     if self.trade_plan is not None:
                         self.trade_plan['trail_armed_date'] = self.data.datetime.datetime(0).isoformat(sep=' ')
                     self.log(
-                        f'激活移动止盈: 多单最大浮盈 {self.extreme - self.entry_price:.2f} '
+                        f'激活移动止盈: 多单最大浮盈 {self.extreme - self.trail_entry_price:.2f} '
                         f'>= {activate_dist:.2f} ({self.p.activate_r:g}R)'
                     )
                 if self.trail_armed:
@@ -401,12 +401,12 @@ class MA20MA55ATRChandelierStrategy(BaseStrategy):
                         self._sync_stop_order(candidate, f'{self.p.trail_mode}_trail')
             else:
                 self.extreme = low_now if self.extreme is None else min(self.extreme, low_now)
-                if not self.trail_armed and (self.entry_price - self.extreme) >= activate_dist:
+                if not self.trail_armed and (self.trail_entry_price - self.extreme) >= activate_dist:
                     self.trail_armed = True
                     if self.trade_plan is not None:
                         self.trade_plan['trail_armed_date'] = self.data.datetime.datetime(0).isoformat(sep=' ')
                     self.log(
-                        f'激活移动止盈: 空单最大浮盈 {self.entry_price - self.extreme:.2f} '
+                        f'激活移动止盈: 空单最大浮盈 {self.trail_entry_price - self.extreme:.2f} '
                         f'>= {activate_dist:.2f} ({self.p.activate_r:g}R)'
                     )
                 if self.trail_armed:

@@ -118,32 +118,32 @@ class MarketCache:
     def _connect(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.path, timeout=30)
-        connection.execute('PRAGMA journal_mode=WAL')
-        connection.executescript('''
-            CREATE TABLE IF NOT EXISTS contract_candles (
-                provider TEXT NOT NULL, symbol TEXT NOT NULL, period TEXT NOT NULL,
-                timestamp INTEGER NOT NULL, open REAL NOT NULL, high REAL NOT NULL,
-                low REAL NOT NULL, close REAL NOT NULL, volume REAL NOT NULL, open_interest REAL NOT NULL,
-                PRIMARY KEY(provider, symbol, period, timestamp));
-            CREATE TABLE IF NOT EXISTS candle_coverage (
-                id INTEGER PRIMARY KEY, provider TEXT NOT NULL, symbol TEXT NOT NULL, period TEXT NOT NULL,
-                lower_bound INTEGER NOT NULL, upper_bound INTEGER NOT NULL,
-                first_bar INTEGER NOT NULL, last_bar INTEGER NOT NULL, bar_count INTEGER NOT NULL,
-                metadata TEXT NOT NULL, checked_at REAL NOT NULL);
-            CREATE INDEX IF NOT EXISTS candle_coverage_lookup ON candle_coverage(provider, symbol, period);
-            CREATE TABLE IF NOT EXISTS candle_tail_checks (
-                provider TEXT NOT NULL, symbol TEXT NOT NULL, period TEXT NOT NULL,
-                observed_upper INTEGER NOT NULL, checked_until INTEGER NOT NULL,
-                checked_at INTEGER NOT NULL, warmup INTEGER NOT NULL,
-                PRIMARY KEY(provider, symbol, period));
-            CREATE TABLE IF NOT EXISTS candle_ends (
-                provider TEXT NOT NULL, symbol TEXT NOT NULL, period TEXT NOT NULL,
-                timestamp INTEGER NOT NULL, bar_end INTEGER NOT NULL,
-                PRIMARY KEY(provider, symbol, period, timestamp));
-            CREATE TABLE IF NOT EXISTS resource_cache (
-                key TEXT PRIMARY KEY, payload TEXT NOT NULL, expires_at REAL NOT NULL);
-        ''')
         try:
+            connection.execute('PRAGMA journal_mode=WAL')
+            connection.executescript('''
+                CREATE TABLE IF NOT EXISTS contract_candles (
+                    provider TEXT NOT NULL, symbol TEXT NOT NULL, period TEXT NOT NULL,
+                    timestamp INTEGER NOT NULL, open REAL NOT NULL, high REAL NOT NULL,
+                    low REAL NOT NULL, close REAL NOT NULL, volume REAL NOT NULL, open_interest REAL NOT NULL,
+                    PRIMARY KEY(provider, symbol, period, timestamp));
+                CREATE TABLE IF NOT EXISTS candle_coverage (
+                    id INTEGER PRIMARY KEY, provider TEXT NOT NULL, symbol TEXT NOT NULL, period TEXT NOT NULL,
+                    lower_bound INTEGER NOT NULL, upper_bound INTEGER NOT NULL,
+                    first_bar INTEGER NOT NULL, last_bar INTEGER NOT NULL, bar_count INTEGER NOT NULL,
+                    metadata TEXT NOT NULL, checked_at REAL NOT NULL);
+                CREATE INDEX IF NOT EXISTS candle_coverage_lookup ON candle_coverage(provider, symbol, period);
+                CREATE TABLE IF NOT EXISTS candle_tail_checks (
+                    provider TEXT NOT NULL, symbol TEXT NOT NULL, period TEXT NOT NULL,
+                    observed_upper INTEGER NOT NULL, checked_until INTEGER NOT NULL,
+                    checked_at INTEGER NOT NULL, warmup INTEGER NOT NULL,
+                    PRIMARY KEY(provider, symbol, period));
+                CREATE TABLE IF NOT EXISTS candle_ends (
+                    provider TEXT NOT NULL, symbol TEXT NOT NULL, period TEXT NOT NULL,
+                    timestamp INTEGER NOT NULL, bar_end INTEGER NOT NULL,
+                    PRIMARY KEY(provider, symbol, period, timestamp));
+                CREATE TABLE IF NOT EXISTS resource_cache (
+                    key TEXT PRIMARY KEY, payload TEXT NOT NULL, expires_at REAL NOT NULL);
+            ''')
             with connection:
                 yield connection
         finally:
@@ -301,6 +301,37 @@ class MarketCache:
                             available_start=str(pd.Timestamp(first, unit='s')), available_end=str(pd.Timestamp(last, unit='s')))
             frame.attrs['data_info'] = metadata
             return frame
+
+    def latest_minutes(self, provider, symbol, start):
+        """Read only the latest connected coverage, without contacting the vendor."""
+        key = (TDX_CACHE_VERSION if provider == 'tdx' else provider, symbol, '5')
+        with self._connect() as db:
+            intervals, _, _ = self._state(db, key)
+            if not intervals:
+                return None
+            left, right = intervals[-1]
+            rows = db.execute('''SELECT timestamp,open,high,low,close,volume,open_interest
+                FROM contract_candles WHERE provider=? AND symbol=? AND period=?
+                AND timestamp>=? AND timestamp<? ORDER BY timestamp''',
+                (*key, max(left, _seconds(start)), right)).fetchall()
+        if not rows:
+            return None
+        return pd.DataFrame([row[1:] for row in rows], columns=COLUMNS,
+                            index=pd.to_datetime([row[0] for row in rows], unit='s'))
+
+    def derived(self, key, version, loader):
+        """Keep one snapshot per series. Never fall back to a different input version."""
+        with _lock((str(self.path.resolve()), 'derived', key)):
+            with self._connect() as db:
+                row = db.execute('SELECT payload FROM resource_cache WHERE key=?', (key,)).fetchone()
+                if row:
+                    saved = json.loads(row[0])
+                    if saved['version'] == version:
+                        return saved['data']
+                data = loader()
+                payload = json.dumps(dict(version=version, data=data))
+                db.execute('INSERT OR REPLACE INTO resource_cache VALUES (?,?,?)', (key, payload, 0))
+                return data
 
     def resource(self, key, loader, ttl=21600):
         with _lock((str(self.path.resolve()), 'resource', key)):

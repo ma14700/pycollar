@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import ReactECharts from 'echarts-for-react';
+import ReactECharts from '../../components/RegisteredChart';
 import { useTheme } from '../../context/ThemeContext';
 import { getChartPalette } from '../../utils/chartTheme';
 
@@ -23,7 +23,8 @@ function options(rows, dates, dark, boundary) {
         if(!r) return '';
         return [labels[i], '开 '+r.Open+'　高 '+r.High,'低 '+r.Low+'　收 '+r.Close,
           ...lines.map(([key])=>key.toUpperCase()+'　'+fmt(r[key])),
-          'DIF '+fmt(r.dif)+'　DEA '+fmt(r.dea),'柱 '+fmt(r.hist)+'　持仓变化 '+r.oiChange].join('<br/>');
+          'DIF '+fmt(r.dif)+'　DEA '+fmt(r.dea),'柱 '+fmt(r.hist)+'　持仓变化 '+r.oiChange,
+          'ATR(14) '+(items.find(s=>s.seriesId==='wilder-atr')?.data ?? '—')].join('<br/>');
       }},
     xAxis:[axis,{...axis,gridIndex:1,axisLabel:{show:true,color:p.text,hideOverlap:true,showMinLabel:false,
       formatter:s=>s.length===16?s.slice(5):s}}],

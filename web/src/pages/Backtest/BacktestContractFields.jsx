@@ -1,9 +1,10 @@
+import { usesStageReentry } from '../../utils/backtestStrategies';
 import React from 'react';
 import { Button, DatePicker, Form, Select } from 'antd';
 import ContractMonthLabel from '../../components/ContractMonthLabel';
-import { contractWindow, filterContractMonthOptions } from '../../utils/contractBacktest';
+import { dual90Start, contractWindow, filterContractMonthOptions } from '../../utils/contractBacktest';
 
-export default function BacktestContractFields({ contracts, only159Contracts, disabled, onChange }) {
+export default function BacktestContractFields({ contracts, only159Contracts, disabled, onChange, selectedStrategies = [] }) {
     if (contracts.market !== 'futures') return null;
 
     const { product, months, catalog } = contracts;
@@ -20,12 +21,17 @@ export default function BacktestContractFields({ contracts, only159Contracts, di
         </Form.Item>
         {months.map(month => {
             const startDate = contractWindow(month).start_date;
+            const dual = selectedStrategies.some(usesStageReentry);
+            const staged = dual || selectedStrategies.includes('MA20MA55StageGuardStrategy') &&
+                /^JM0?$/i.test(product) && /(?:01|05|09)$/.test(month);
+            const stagedStart = dual ? dual90Start(product, month) : startDate.slice(0, 8) + '24';
+            const earliest = staged && selectedStrategies.length === 1 ? stagedStart : startDate;
             const contract = `${product?.replace(/0$/, '') ?? ''}${month}`;
             return <Form.Item key={month} name={['contract_end_dates', month]} label={`${contract} 结束日期`}
-                extra={`开始日期 ${startDate}（固定）`} rules={[{ required: true, message: '请选择结束日期' }]}>
+                extra={staged ? `分阶段保护从 ${stagedStart} 开始，前段仅预热${selectedStrategies.length > 1 ? '，其他策略从 ' + startDate + ' 开始' : ''}` : `开始日期 ${startDate}（固定）`} rules={[{ required: true, message: '请选择结束日期' }]}>
                 <DatePicker allowClear={false} format="YYYY-MM-DD" disabled={disabled} style={{ width: '100%' }}
                     onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }}
-                    disabledDate={date => date.isBefore(startDate, 'day')} />
+                    disabledDate={date => date.isBefore(earliest, 'day')} />
             </Form.Item>;
         })}
     </>;

@@ -1,3 +1,5 @@
+import { usesStageReentry } from './stageNames.js';
+
 export function filterContractMonthOptions(options, enabled = true) {
     return enabled ? options.filter(option => /^\d{2}(01|05|09)$/.test(String(option.value))) : options;
 }
@@ -16,12 +18,21 @@ export function contractWindow(month) {
     };
 }
 
+export function dual90Start(product, month) {
+    const offset = /^AG0?$/i.test(product) ? 4 : 6;
+    return new Date(Date.UTC(2000 + Number(month.slice(0, 2)), Number(month.slice(2)) - offset, 24)).toISOString().slice(0, 10);
+}
+
 export function applyContractBacktest(request, month) {
     if (!month) return { ...request };
     if (request.market_type !== 'futures') throw new Error('具体合约回测仅适用于期货');
     const match = /^([A-Za-z]+)(0|\d{4})$/.exec(request.symbol);
     if (!match || !['0', month].includes(match[2])) throw new Error('交易品种与合约月份不一致');
     const window = contractWindow(month);
+    if (request.strategy_name === 'MA20MA55StageGuardStrategy' && match[1].toUpperCase() === 'JM' && /(?:01|05|09)$/.test(month)) {
+        window.start_date = window.start_date.slice(0, 8) + '24';
+    }
+    if (usesStageReentry(request.strategy_name)) window.start_date = dual90Start(match[1], month);
     const endDate = request.contract_end_date;
     if (endDate != null) {
         const date = new Date(`${endDate}T00:00:00Z`);

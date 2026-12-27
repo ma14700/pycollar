@@ -2,6 +2,7 @@ import React, { lazy } from 'react';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import MainLayout from '../layouts/MainLayout';
 
+const PositionWatch = lazy(() => import('../pages/PositionWatch'));
 const YearCross = lazy(() => import('../pages/YearCross'));
 const BacktestPage = lazy(() => import('../pages/Backtest'));
 const BlindTraining = lazy(() => import('../pages/BlindTraining'));
@@ -73,6 +74,7 @@ const router = createBrowserRouter([
         path: 'candle-assist',
         element: <CandleAssistPage />,
       },
+      { path: 'position-watch', element: <PositionWatch /> },
       { path: 'year-cross', element: <YearCross /> },
       { path: 'simulated-market', element: null },
       {

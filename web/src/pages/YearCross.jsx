@@ -22,7 +22,7 @@ function chartOption(bars, focus, palette) {
     { startValue: start, endValue: Math.min(start + 95, bars.length - 1) };
   return {
     animation: false,
-    grid: { left: 12, right: 15, top: 42, bottom: 74, containLabel: true },
+    grid: { left: 12, right: 70, top: 42, bottom: 66 },
     legend: { top: 2, selectedMode: false },
     tooltip: {
       trigger: 'axis', confine: true, axisPointer: { type: 'cross' },
@@ -31,7 +31,8 @@ function chartOption(bars, focus, palette) {
         if (!b) return '';
         const [o,c,l,h] = b.ohlc;
         return [b.time + '  ' + (b.cross || ''), '开 ' + o + '　收 ' + c, '高 ' + h + '　低 ' + l,
-          'MA20　' + (b.fast?.toFixed(2) ?? '—'), 'MA55　' + (b.slow?.toFixed(2) ?? '—')].join('<br/>');
+          'MA20　' + (b.fast?.toFixed(2) ?? '—'), 'MA55　' + (b.slow?.toFixed(2) ?? '—'),
+          'ATR(14)　' + (items.find(s => s.seriesId === 'wilder-atr')?.data ?? '—')].join('<br/>');
       },
     },
     xAxis: { type: 'category', data: bars.map(b => b.time), axisLabel: { formatter: t => t.slice(5, 16) } },

@@ -5,6 +5,8 @@ import backtrader as bt
 import numpy as np
 import pandas as pd
 
+from .atr import wilder_atr
+
 logger = logging.getLogger(__name__)
 
 
@@ -16,6 +18,22 @@ def build_kline_payload(df_raw, df_kline, strat, strategy_name, strategy_params,
         "volumes": df_kline['Volume'].tolist() if 'Volume' in df_kline.columns else [],
     }
 
+    period = strategy_params.get('atr_period', 14)
+    if type(period) is not int or period < 1:
+        period = 14
+    # Prefer the actual strategy series (e.g. Chandelier uses SMA of TR).
+    actual = getattr(getattr(strat, 'atr', None), 'array', None)
+    if actual is None:
+        actual = getattr(strat, 'atr_values', None)
+    if actual is not None and len(actual) == len(df_raw):
+        atr = pd.Series(actual, index=df_raw.index)
+    else:
+        atr = wilder_atr(df_raw, period)
+    atr = atr.reindex(df_kline.index)
+    kline_data['atr'] = {
+        'period': period,
+        'values': [float(value) if pd.notna(value) else None for value in atr],
+    }
     close_series = df_raw['Close'].astype(float)
     ma5 = close_series.rolling(window=5, min_periods=1).mean().reindex(df_kline.index)
     ma10 = close_series.rolling(window=10, min_periods=1).mean().reindex(df_kline.index)

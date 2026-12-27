@@ -52,7 +52,8 @@ class BacktestRequest(BaseModel):
 def resolve_backtest_contract(request):
     if request.contract_month:
         scope = contract_scope(request.symbol, request.contract_month, request.market_type,
-                               request.data_provider, request.data_source, end_date=request.contract_end_date)
+                               request.data_provider, request.data_source, end_date=request.contract_end_date,
+                               strategy_name=request.strategy_name)
         return request.model_copy(update=scope)
     return request
 

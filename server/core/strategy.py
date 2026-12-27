@@ -3,6 +3,7 @@ from .strategy_base import BaseStrategy
 from .strategy_rr3 import MA20MA55RR3Strategy
 from .strategy_cross_fixed import MA20MA55FixedRiskStrategy
 from .strategy_big_candle_trail import MA20MA55BigCandleTrailStrategy
+from .strategy_stage_guard import MA20MA55StageGuardC1Strategy, MA20MA55StageGuardC2Strategy, MA20MA55StageGuardCATRStrategy, MA20MA55StageGuardCATR1Strategy, MA20MA55StageGuardCATR2Strategy, MA20MA55StageGuardCStrategy, MA20MA55StageGuardStrategy, MA20MA55Dual90Strategy
 from .strategy_atr_chandelier import MA20MA55ATRChandelierStrategy, MA20MA55BreakoutSwingBullStrategy
 from .strategy_dkx import DKX, DKXStrategy, DKXFixedTPSLStrategy, DKXPartialTakeProfitStrategy
 

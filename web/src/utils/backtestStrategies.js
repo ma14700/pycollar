@@ -15,7 +15,24 @@ export const FUSION_STRATEGIES = new Set([
 ]);
 export const isFusionStrategy = name => FUSION_STRATEGIES.has(name);
 export const FIXED_CROSS_STRATEGY = 'MA20MA55FixedRiskStrategy';
-export const requiresFutures60 = name => name === FIXED_CROSS_STRATEGY || name === 'FusionS1BEStrategy';
+import { STAGE_C1, STAGE_C2, STAGE_CATR2, isStageCATR, usesStageReentry } from './stageNames.js';
+export * from './stageNames.js';
+const STAGE_ATR_DEFAULTS = {
+    fast_period: 20, slow_period: 55, fixed_size: 1, atr_period: 14,
+    sl_atr: 1, price_tick: 0.5, guard_atr: 3, trail_atr: 5, big_atr: 2,
+};
+const stageDefaults = name => {
+    if (isStageCATR(name)) return { ...STAGE_ATR_DEFAULTS, sl_atr: name === STAGE_CATR2 ? 1.25 : 1 };
+    return [STAGE_C1, STAGE_C2].includes(name)
+        ? { ...STAGE_DEFAULTS, trail_activate_pct: 3, big_candle_pct: name === STAGE_C1 ? 1.2 : 1.4 }
+        : STAGE_DEFAULTS;
+};
+export const STAGE_GUARD = 'MA20MA55StageGuardStrategy';
+const STAGE_DEFAULTS = {
+    fast_period: 20, slow_period: 55, fixed_size: 1, atr_period: 14,
+    sl_atr: 1, price_tick: 0.5, guard_pct: 2, trail_activate_pct: 5, big_candle_pct: 1.5,
+};
+export const requiresFutures60 = name => usesStageReentry(name) || name === STAGE_GUARD || name === FIXED_CROSS_STRATEGY || name === 'FusionS1BEStrategy';
 const FIXED_CROSS_DEFAULTS = {
     fast_period: 20, slow_period: 55, fixed_size: DEFAULT_FIXED_LOTS,
     stop_loss_points: 20, reentry_stop_loss_points: 10, max_cross_stop_distance: 20, be_r: 1, risk_reward_ratio: 3,
@@ -28,14 +45,16 @@ export function fixedLotError(name, value) {
     return null;
 }
 export const strategyOptions = Object.entries({ ...Object.fromEntries(tomorrowStrategyOptions.map(item => [item.value,item.label])), ...strategyNameMap }).map(([value,label]) => ({value,label}));
-export const strategyParameterKeys = ['fast_period','slow_period','exit_period','ma_period','macd_fast','macd_slow','macd_signal','dkx_period','dkx_ma_period','atr_period','atr_multiplier','sl_mult','be_r','max_reentries','size_mode','fixed_size','risk_per_trade','equity_percent','take_profit_points','stop_loss_points','reentry_stop_loss_points','sl_mode','sl_value','tp_mode','tp_value','ma_type','risk_reward_ratio','allow_reverse','use_expma','exit_on_opposite_cross','max_cross_stop_distance','reenter_after_stop','trail_activate_pct','big_candle_pct','breakeven_floor','entry_mode','breakout_bars','max_dist_atr','sl_atr','activate_r','trail_mode','trail_atr','swing_bars','swing_buffer_mode','swing_buffer_value','swing_trend_bar_only','swing_min_body_atr'];
+export const strategyParameterKeys = ['guard_pct','guard_atr','big_atr','price_tick','fast_period','slow_period','exit_period','ma_period','macd_fast','macd_slow','macd_signal','dkx_period','dkx_ma_period','atr_period','atr_multiplier','sl_mult','be_r','max_reentries','size_mode','fixed_size','risk_per_trade','equity_percent','take_profit_points','stop_loss_points','reentry_stop_loss_points','sl_mode','sl_value','tp_mode','tp_value','ma_type','risk_reward_ratio','allow_reverse','use_expma','exit_on_opposite_cross','max_cross_stop_distance','reenter_after_stop','trail_activate_pct','big_candle_pct','breakeven_floor','entry_mode','breakout_bars','max_dist_atr','sl_atr','activate_r','trail_mode','trail_atr','swing_bars','swing_buffer_mode','swing_buffer_value','swing_trend_bar_only','swing_min_body_atr'];
 export const pickStrategyParameters = values => Object.fromEntries(
     strategyParameterKeys.filter(key => values[key] !== undefined).map(key => [key, values[key]])
 );
 export const isFixedMA144Strategy = name => Boolean(getMA144ExitStrategy(name)) || ['MA20MA144LongOnlyStrategy','MA20MA144ShortOnlyStrategy','MA20MA144LongShortStrategy'].includes(name);
 export const isMA55144Strategy = name => ['MA55MA144CrossoverStrategy','MA55MA144LongOnlyStrategy','MA55MA144ShortOnlyStrategy'].includes(name);
 export function defaultStrategyParameters(name) {
-    if (name === FIXED_CROSS_STRATEGY) return { ...FIXED_CROSS_DEFAULTS, size_mode: 'fixed', reenter_after_stop: true };
+    if (usesStageReentry(name)) return { ...stageDefaults(name), size_mode: 'fixed', reenter_after_stop: true };
+    if (name === STAGE_GUARD) return { ...STAGE_DEFAULTS, size_mode: 'fixed', reenter_after_stop: false };
+    if (name === FIXED_CROSS_STRATEGY) return { ...FIXED_CROSS_DEFAULTS, size_mode: 'fixed', reenter_after_stop: false };
     const option = tomorrowStrategyOptions.find(item => item.value === name);
     return { atr_period:14,atr_multiplier:3,risk_per_trade:.02,equity_percent:.1,size_mode:'fixed',
         ...(option?.defaults || (isMA55144Strategy(name) ? {fast_period:55,slow_period:144} : {fast_period:20,slow_period:144,exit_period:55})) };
@@ -55,7 +74,25 @@ export function buildStrategyParameters(strategyType, values) {
       const marginRate = values.margin_rate !== undefined ? parseFloat(values.margin_rate) : 0.1;
 
       // Strategy params construction logic
-      if (isFusionStrategy(strategyType)) {
+      if (usesStageReentry(strategyType) || strategyType === STAGE_GUARD) {
+        params = {size_mode: 'fixed', contract_multiplier: contractMultiplier};
+        params.reenter_after_stop = usesStageReentry(strategyType) || (values.reenter_after_stop ?? false);
+        if (typeof params.reenter_after_stop !== 'boolean') throw new Error('MA144重入开关须为布尔值');
+        for (const [key, fallback] of Object.entries(stageDefaults(strategyType))) {
+            if (key === 'price_tick' && usesStageReentry(strategyType)) continue;
+            const value = Number(values[key] ?? fallback);
+            if (!Number.isFinite(value) || value <= 0 ||
+                (['fast_period','slow_period','fixed_size','atr_period'].includes(key) && !Number.isInteger(value))) {
+                throw new Error('分阶段参数须为正数，周期和手数须为整数');
+            }
+            params[key] = value;
+        }
+        if (params.fast_period >= params.slow_period) throw new Error('快线周期须小于慢线周期');
+        if (isStageCATR(strategyType)) {
+            if (params.guard_atr >= params.trail_atr) throw new Error('保本ATR倍数须低于结构启动ATR倍数');
+        } else if (params.guard_pct >= params.trail_activate_pct || Math.max(params.trail_activate_pct, params.big_candle_pct) >= 100)
+            throw new Error('保本门槛须低于结构启动门槛，百分比须小于100');
+      } else if (isFusionStrategy(strategyType)) {
         const lotError = fixedLotError(strategyType, values.fixed_size ?? DEFAULT_FIXED_LOTS);
         if (lotError) throw new Error(lotError);
         params = {
@@ -92,7 +129,7 @@ export function buildStrategyParameters(strategyType, values) {
         if (params.fast_period >= params.slow_period || params.be_r >= params.risk_reward_ratio) {
             throw new Error('快线周期须小于慢线周期，推保本倍数须小于止盈倍数');
         }
-        params.reenter_after_stop = values.reenter_after_stop ?? true;
+        params.reenter_after_stop = values.reenter_after_stop ?? false;
         if (typeof params.reenter_after_stop !== 'boolean') throw new Error('止损后回补必须为布尔值');
         params.size_mode = 'fixed';
         params.contract_multiplier = contractMultiplier;

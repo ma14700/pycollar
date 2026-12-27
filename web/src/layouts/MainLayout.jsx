@@ -40,6 +40,7 @@ const ROUTE_META = {
   '/backtest': { key: '/backtest', label: '策略回测' },
   '/tomorrow-strategy': { key: '/tomorrow-strategy', label: '明日策略' },
   '/symbol-scan': { key: '/symbol-scan', label: '品种扫描' },
+  '/position-watch': { key: '/position-watch', label: '持仓跟踪' },
   '/year-cross': { key: '/year-cross', label: '回测图形' },
   '/dual-tf-cross-backtest': { key: '/dual-tf-cross-backtest', label: '60m+15m 交叉回测' },
   '/a-grade-backtest': { key: '/a-grade-backtest', label: 'A 级回测报告' },
@@ -78,6 +79,7 @@ const MainLayout = () => {
       label: collapsed ? '' : '量化投研',
       children: [
         { key: '/backtest', icon: <SlidersOutlined />, label: '策略回测' },
+        { key: '/position-watch', icon: <AimOutlined />, label: '持仓跟踪' },
         { key: '/year-cross', icon: <LineChartOutlined />, label: '回测图形' },
         { key: '/a-grade-backtest', icon: <TrophyOutlined />, label: 'A 级回测报告' },
         { key: '/tomorrow-strategy', icon: <BulbOutlined />, label: '明日策略' },

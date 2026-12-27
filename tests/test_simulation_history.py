@@ -47,8 +47,8 @@ class SimulationHistoryTests(unittest.TestCase):
             original = json.dumps(self.data)
             connection.exec_driver_sql('INSERT INTO simulation_records VALUES (?,?,?,?)',
                                        (self.id,'2026-08-03','2026-08-03',original))
-        self.assertEqual(upgrade_database(engine), 2)
-        self.assertEqual(upgrade_database(engine), 2)
+        self.assertEqual(upgrade_database(engine), 3)
+        self.assertEqual(upgrade_database(engine), 3)
         with sessionmaker(bind=engine)() as db:
             row, = simulation_page(db)['items']
             self.assertEqual((row['id'],row['unrealized'],row['order_count']), (self.id,200,1))

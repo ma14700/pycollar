@@ -37,6 +37,14 @@ class MarketCacheTests(unittest.TestCase):
         patch.object(mc, 'CACHE_DB_PATH', self.path).start()
         self.clock = patch.object(mc, '_now', return_value=pd.Timestamp('2026-10-29 16:00')).start()
 
+    def test_close_on_initialization_failure(self):
+        connection = Mock()
+        connection.executescript.side_effect = sqlite3.OperationalError('initialization failed')
+        with patch.object(mc.sqlite3, 'connect', return_value=connection), self.assertRaises(sqlite3.OperationalError):
+            with self.cache._connect():
+                self.fail('unexpected usable connection')
+        connection.close.assert_called_once_with()
+
     def candles(self, load, **kwargs):
         options = dict(start_date='2026-01-01', end_date='2026-04-23')
         options.update(kwargs)

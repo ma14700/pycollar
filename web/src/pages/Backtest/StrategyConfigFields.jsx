@@ -2,7 +2,7 @@ import React from 'react';
 import { Alert, Col, Form, Input, Radio, Row, Select, Switch, InputNumber } from 'antd';
 import RiskRewardInputs from '../../components/RiskRewardInputs';
 import PointExitInputs from '../../components/PointExitInputs';
-import { strategyOptions, defaultStrategyParameters, isFixedMA144Strategy, isMA55144Strategy, isFusionStrategy, requiresEvenLots, fixedLotError, OPTIMIZABLE_STRATEGIES, FIXED_CROSS_STRATEGY } from '../../utils/backtestStrategies';
+import { STAGE_C, STAGE_C1, STAGE_C2, STAGE_CATR1, STAGE_CATR2, isStageC, isStageCATR, usesStageReentry, DUAL90, STAGE_GUARD, strategyOptions, defaultStrategyParameters, isFixedMA144Strategy, isMA55144Strategy, isFusionStrategy, requiresEvenLots, fixedLotError, OPTIMIZABLE_STRATEGIES, FIXED_CROSS_STRATEGY } from '../../utils/backtestStrategies';
 import { getMA144ExitStrategy } from '../../utils/ma144ExitStrategies';
 import { DEFAULT_FIXED_LOTS } from '../../utils/tradingDefaults';
 
@@ -42,7 +42,10 @@ const DUAL_MA_STRATEGIES = new Set([
   'MA20MA55RR3Strategy',
   FIXED_CROSS_STRATEGY,
   'MA20MA55PointExitStrategy',
+  STAGE_C, STAGE_C1, STAGE_C2, STAGE_CATR1, STAGE_CATR2, DUAL90, STAGE_GUARD,
   'MA20MA55BigCandleTrailStrategy',
+  'MA20MA55ATRChandelierStrategy',
+  'MA20MA55BreakoutSwingBullStrategy',
   'MA20MA55LongOnlyStrategy',
   'MA20MA55ShortOnlyStrategy',
   'MA55MA144CrossoverStrategy',
@@ -99,6 +102,10 @@ export default function StrategyConfigFields({
   ].includes(strategyType);
   const isPointExitStrategy = strategyType === 'MA20MA55PointExitStrategy';
   const isBigCandleTrailStrategy = strategyType === 'MA20MA55BigCandleTrailStrategy';
+  const isATRChandelierStrategy = strategyType === 'MA20MA55ATRChandelierStrategy' || strategyType === 'MA20MA55BreakoutSwingBullStrategy';
+  const isSwingBullPreset = strategyType === 'MA20MA55BreakoutSwingBullStrategy';
+  const entryMode = Form.useWatch('entry_mode') ?? 'breakout';
+  const trailMode = Form.useWatch('trail_mode') ?? (isSwingBullPreset ? 'swing' : 'chandelier');
   const isRR3Strategy = strategyType === 'MA20MA55RR3Strategy';
   const isFixedCross = strategyType === FIXED_CROSS_STRATEGY;
   const isDailyMACDStrategy = strategyType === 'MA20MA60DailyMACDStrategy';
@@ -113,7 +120,9 @@ export default function StrategyConfigFields({
     isMA144SignalStrategy ||
     isDirectionalMA55Strategy ||
     isPointExitStrategy ||
+    usesStageReentry(strategyType) || strategyType === STAGE_GUARD ||
     isBigCandleTrailStrategy ||
+    isATRChandelierStrategy ||
     isDailyMACDStrategy ||
     isMA55144Strategy(strategyType);
 
@@ -283,6 +292,40 @@ export default function StrategyConfigFields({
               <Input type="number" />
             </Form.Item>
           )}
+          {(strategyType === STAGE_GUARD || usesStageReentry(strategyType)) && (
+            <>
+              {isStageCATR(strategyType) ? <Alert type="info" showIcon message="C-ATR 版 · 按 ATR 动态缩放门槛，仅成本保护或结构止盈后允许重入"
+                description="60分钟均线交叉收盘确认，下一根开盘执行。保本与结构启动门槛按入场冻结 ATR14 倍数计算，大 K 线（相对前收含跳空）门槛按当根 ATR14 倍数动态缩放。仅成本保护或结构止盈离场后，原方向仍有效且快线与 MA144 再次同向交叉，可重入一次。报价单位焦煤 0.5、棕榈油 2、其余 1。"
+                style={{ marginBottom: 14 }} /> : isStageC(strategyType) ? <Alert type="info" showIcon message="C 版 · 仅成本保护或结构止盈后允许重入"
+                description="60分钟均线交叉收盘确认，下一根开盘执行。保护离场后，原方向仍有效且快线与 MA144 再次同向交叉，可重入一次。初始止损或 MACD 保护后等待新的主交叉。无日线过滤。报价单位焦煤 0.5、棕榈油 2、其余 1。"
+                style={{ marginBottom: 14 }} /> : strategyType === DUAL90 ? <Alert type="info" showIcon message="60分钟交叉，下一根开盘执行"
+                description="按已收盘日线 MA55 斜率过滤。逆势须日线和60分钟均收在方向最强的10%内。首信号被过滤后，同向交叉 MA144 须双强才可独立入场。成本或结构保护出场后允许同向交叉 MA144 重入，每轮最多一次。初始及 MACD 止损后不重入。报价单位焦煤0.5、棕榈油2、其余1。"
+                style={{ marginBottom: 14 }} /> : <>
+              <Alert type="info" showIcon message="60分钟交叉，下一根开盘反手"
+                description="用信号收盘时的 ATR 设置初始止损。保本前 MACD(12,26,9) 反叉取此前三根高低点。达到结构门槛后用最近同向大K线推进止损。默认保护离场后等待新交叉。报价单位默认按焦煤设置。"
+                style={{ marginBottom: 14 }} />
+              <Form.Item name="reenter_after_stop" valuePropName="checked" label="保护离场后快线与 MA144 同向交叉重入"
+                extra="初始止损、MACD 保护、成本保护或结构止盈后，空仓且原均线方向仍有效时，快线（默认 MA20）与 MA144 新金叉做多、新死叉做空。收盘确认，下一根开盘重入，每轮限一次，保护重新计算。">
+                <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+              </Form.Item></>}
+              <Row gutter={12}>
+                {[
+                  ['atr_period', 'ATR 周期', 1],
+                  ['sl_atr', '初始止损 (ATR)', 0.1],
+                  ...(usesStageReentry(strategyType) ? [] : [['price_tick', '最小报价单位', 0.1]]),
+                  isStageCATR(strategyType) ? ['guard_atr', '保本浮盈 (入场ATR)', 0.1] : ['guard_pct', '保本浮盈 (%)', 0.1],
+                  isStageCATR(strategyType) ? ['trail_atr', '结构启动 (入场ATR)', 0.1] : ['trail_activate_pct', '结构启动 (%)', 0.1],
+                  isStageCATR(strategyType) ? ['big_atr', '相对前收涨跌幅 (当根ATR)，含跳空', 0.1] : ['big_candle_pct', strategyType === DUAL90 ? '大K线实体 (%)' : '相对前收涨跌幅 (%)，含跳空', 0.1],
+                ].map(([key, label, step]) => (
+                  <Col span={12} key={key}>
+                    <Form.Item name={key} label={label} rules={[{ required: true }]}>
+                      <InputNumber step={step} min={key === 'atr_period' ? 1 : 0.0001} style={{ width: '100%' }} />
+                    </Form.Item>
+                  </Col>
+                ))}
+              </Row>
+            </>
+          )}
           {isBigCandleTrailStrategy && (
             <>
               <Alert
@@ -343,6 +386,113 @@ export default function StrategyConfigFields({
               </Form.Item>
             </>
           )}
+          {isATRChandelierStrategy && (
+            <>
+              <Alert
+                type="info"
+                showIcon
+                style={{ marginBottom: 12 }}
+                message={isSwingBullPreset ? '20/55 破12 + 启1R 顺向K线高低点外扩' : '20/55 顺势突破 + 限追 + 激活式 ATR 吊灯'}
+                description="开仓当根即挂初始 ATR 硬止损；浮盈达到启动 R 倍数后开启移动止盈（只朝有利方向收紧，不封顶），离场后空仓等待下一次新信号。"
+              />
+              <Row gutter={12}>
+                <Col span={12}>
+                  <Form.Item name="entry_mode" label="入场模式">
+                    <Select>
+                      <Option value="breakout">顺势突破</Option>
+                      <Option value="crossover">均线交叉</Option>
+                    </Select>
+                  </Form.Item>
+                </Col>
+                <Col span={12}>
+                  <Form.Item name="atr_period" label="ATR 周期" rules={[{ required: true, message: '请输入 ATR 周期' }]}>
+                    <InputNumber min={1} precision={0} style={{ width: '100%' }} />
+                  </Form.Item>
+                </Col>
+              </Row>
+              <Row gutter={12}>
+                {entryMode !== 'crossover' && (
+                  <Col span={12}>
+                    <Form.Item name="breakout_bars" label="突破回看根数" rules={[{ required: true, message: '请输入根数' }]}>
+                      <InputNumber min={1} precision={0} style={{ width: '100%' }} />
+                    </Form.Item>
+                  </Col>
+                )}
+                <Col span={entryMode !== 'crossover' ? 12 : 24}>
+                  <Form.Item name="max_dist_atr" label="限追距离 (ATR)" tooltip="0 表示不限制信号收盘距慢均线的距离" rules={[{ required: true, message: '请输入倍数' }]}>
+                    <InputNumber min={0} step={0.1} style={{ width: '100%' }} />
+                  </Form.Item>
+                </Col>
+              </Row>
+              <Row gutter={12}>
+                <Col span={12}>
+                  <Form.Item name="sl_atr" label="初始止损 (ATR)" rules={[{ required: true, message: '请输入倍数' }]}>
+                    <InputNumber min={0.1} step={0.1} style={{ width: '100%' }} />
+                  </Form.Item>
+                </Col>
+                <Col span={12}>
+                  <Form.Item name="activate_r" label="启动移动止盈 (R)" tooltip="0 表示开仓后立即启动移动止盈" rules={[{ required: true, message: '请输入倍数' }]}>
+                    <InputNumber min={0} step={0.1} style={{ width: '100%' }} />
+                  </Form.Item>
+                </Col>
+              </Row>
+              <Row gutter={12}>
+                <Col span={12}>
+                  <Form.Item name="trail_mode" label="移动止盈模式">
+                    <Select>
+                      <Option value="chandelier">ATR 吊灯</Option>
+                      <Option value="swing">高低点外扩</Option>
+                    </Select>
+                  </Form.Item>
+                </Col>
+                {trailMode === 'chandelier' ? (
+                  <Col span={12}>
+                    <Form.Item name="trail_atr" label="吊灯回撤 (ATR)" rules={[{ required: true, message: '请输入倍数' }]}>
+                      <InputNumber min={0.1} step={0.1} style={{ width: '100%' }} />
+                    </Form.Item>
+                  </Col>
+                ) : (
+                  <Col span={12}>
+                    <Form.Item name="swing_bars" label="高低点回看根数" rules={[{ required: true, message: '请输入根数' }]}>
+                      <InputNumber min={1} precision={0} style={{ width: '100%' }} />
+                    </Form.Item>
+                  </Col>
+                )}
+              </Row>
+              {trailMode === 'swing' && (
+                <>
+                  <Row gutter={12}>
+                    <Col span={12}>
+                      <Form.Item name="swing_buffer_mode" label="外扩缓冲单位">
+                        <Select>
+                          <Option value="atr">ATR 倍数</Option>
+                          <Option value="pct">百分比 (%)</Option>
+                          <Option value="points">固定点数</Option>
+                        </Select>
+                      </Form.Item>
+                    </Col>
+                    <Col span={12}>
+                      <Form.Item name="swing_buffer_value" label="外扩缓冲值" rules={[{ required: true, message: '请输入缓冲值' }]}>
+                        <InputNumber min={0} step={0.1} style={{ width: '100%' }} />
+                      </Form.Item>
+                    </Col>
+                  </Row>
+                  <Row gutter={12}>
+                    <Col span={12}>
+                      <Form.Item name="swing_trend_bar_only" label="仅顺向K线抬升" valuePropName="checked">
+                        <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+                      </Form.Item>
+                    </Col>
+                    <Col span={12}>
+                      <Form.Item name="swing_min_body_atr" label="最小实体 (ATR)" tooltip="0 表示不限制顺向 K 线实体大小" rules={[{ required: true, message: '请输入倍数' }]}>
+                        <InputNumber min={0} step={0.1} style={{ width: '100%' }} />
+                      </Form.Item>
+                    </Col>
+                  </Row>
+                </>
+              )}
+            </>
+          )}
           {(isRR3Strategy || strategyType === 'MA20MA55RiskRewardStrategy') && <RiskRewardInputs isRR3Strategy={isRR3Strategy} />}
           {isFixedCross && (
             <>
@@ -366,7 +516,7 @@ export default function StrategyConfigFields({
                   </Col>
                 ))}
               </Row>
-              <Form.Item name="reenter_after_stop" label="首单硬止损后按均线回补" valuePropName="checked" initialValue
+              <Form.Item name="reenter_after_stop" label="首单硬止损后按均线回补" valuePropName="checked" initialValue={false}
                 extra="同一次交叉内，从止损后的下一根完整 K 线开始，触碰快线、慢线各可回补一次。同根都碰到时先用快线。保本和止盈按每笔自己的止损距离计算。">
                 <Switch checkedChildren="开启" unCheckedChildren="关闭" />
               </Form.Item>
@@ -588,7 +738,7 @@ export default function StrategyConfigFields({
       <Form.Item name="contract_multiplier" label="合约乘数" hidden>
         <Input type="number" />
       </Form.Item>
-      {!isRR3Strategy && strategyType !== 'MA20MA55RiskRewardStrategy' && <Form.Item name="atr_period" hidden><Input /></Form.Item>}
+      {!usesStageReentry(strategyType) && strategyType !== STAGE_GUARD && !isRR3Strategy && !isATRChandelierStrategy && strategyType !== 'MA20MA55RiskRewardStrategy' && <Form.Item name="atr_period" hidden><Input /></Form.Item>}
 
       <Form.Item label="自动优化 + 样本外验证" tooltip="按时间切分，前约 70% 选参数，后约 30% 独立对比原参数和候选参数。全区间原报告保留。">
         <Switch checked={OPTIMIZABLE_STRATEGIES.has(strategyType) && autoOptimize} onChange={setAutoOptimize} disabled={!OPTIMIZABLE_STRATEGIES.has(strategyType)} />

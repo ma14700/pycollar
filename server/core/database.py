@@ -1,5 +1,5 @@
 from contextlib import closing
-from sqlalchemy import create_engine, Column, Integer, String, Float, DateTime, JSON, Text, UniqueConstraint, event
+from sqlalchemy import create_engine, Column, Integer, String, Float, DateTime, JSON, Text, UniqueConstraint, ForeignKey, event
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.orm import sessionmaker
 import datetime
@@ -19,6 +19,7 @@ engine = create_engine(
 def configure_sqlite_connection(connection, _record):
     with closing(connection.cursor()) as cursor:
         cursor.execute('PRAGMA busy_timeout=5000')
+        cursor.execute('PRAGMA foreign_keys=ON')
         cursor.execute('PRAGMA journal_mode=WAL')
 
 
@@ -56,6 +57,24 @@ class BacktestRecord(Base):
 
     # 完整的回测结果数据
     detail_data = Column(JSON) 
+
+class PracticeBook(Base):
+    __tablename__ = 'practice_books'
+    id = Column(Integer, primary_key=True)
+    name = Column(String(80), unique=True, nullable=False)
+    created_at = Column(DateTime, default=archive_timestamp, nullable=False)
+
+
+class PracticeTrade(Base):
+    __tablename__ = 'practice_trades'
+    id = Column(Integer, primary_key=True)
+    request_id = Column(String(36), unique=True, nullable=False)
+    book_id = Column(Integer, ForeignKey('practice_books.id'), index=True, nullable=False)
+    created_at = Column(DateTime, default=archive_timestamp, nullable=False)
+    entry = Column(JSON, nullable=False)
+    outcome = Column(JSON, nullable=False)
+    pnl = Column(Float, nullable=False)
+
 
 class SimulationRecord(Base):
     __tablename__ = "simulation_records"

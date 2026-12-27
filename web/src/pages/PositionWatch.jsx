@@ -1,0 +1,445 @@
+import React, { useEffect, useState } from 'react';
+import { Alert, AutoComplete, Button, Card, Col, DatePicker, Empty, Form, InputNumber, Modal,
+  Popconfirm, Row, Segmented, Select, Space, Statistic, Switch, Table, Tag, Typography } from 'antd';
+import { ReloadOutlined } from '@ant-design/icons';
+import dayjs from 'dayjs';
+import api from '../utils/api';
+import PracticeBook from './PracticeBook';
+import {practiceError} from '../utils/practiceError';
+import WatchDaily from './WatchDaily';
+import {randomId} from '../utils/randomId';
+import ThemedChart from '../components/ThemedChart';
+import { initialWindow, readWindow, refreshedWindow, watchZoom } from '../utils/watchViewport';
+import {watchMarkers} from '../utils/watchMarkers';
+import { getChartPalette } from '../utils/chartTheme';
+import { useTheme } from '../context/ThemeContext';
+
+const storage = 'pycollar.watch.v1';
+const format = 'YYYY-MM-DD HH:mm';
+const fmt = n => n == null ? '—' : Number(n.toFixed(2)).toLocaleString('zh-CN', {useGrouping:false});
+const providers = [{value:'tqsdk',label:'天勤'}, {value:'gm',label:'掘金'}, {value:'tdx',label:'通达信'}];
+const watchStrategies = [
+  {value:'C1',label:'C1 · 3% 启动 · 含跳空 1.2%'},
+  {value:'C2',label:'C2 · 3% 启动 · 含跳空 1.4%'},
+  {value:'C',label:'C 旧版 · 5% 启动 · 含跳空 1.5%'},
+  {value:'A',label:'A 不重入 · 5% 启动 · 含跳空 1.5%'}
+];
+const canReenter = strategy => ['C','C1','C2'].includes(strategy);
+const defaults = {provider:'tqsdk',product:'JM0',strategy:'C1',lots:1,tick:0.5,side:1,reentered:false};
+const fallback = ['JM0','FU0','A0','MA0','SH0','AG0','P0','M0'].map(code=>({code,name:code}));
+const title = p => [p.symbol,p.side===1?'多':'空',p.lots+'手',p.strategy+'版',p.entry_time].join(' · ');
+
+function Editor({value, save, cancel}) {
+  const [form] = Form.useForm();
+  const product = Form.useWatch('product',form);
+  const provider = Form.useWatch('provider',form);
+  const strategy = Form.useWatch('strategy',form);
+  const [symbols,setSymbols] = useState(fallback);
+  const [contracts,setContracts] = useState([]);
+  useEffect(()=>{
+    api.get('/api/symbols?market_type=futures').then(r=>setSymbols(r.data.futures)).catch(()=>{});
+  },[]);
+  useEffect(()=>{
+    if (!product || !provider) return;
+    const controller=new AbortController();
+    setContracts([]);
+    api.get('/api/futures/contracts',{params:{symbol:product,data_provider:provider},signal:controller.signal})
+      .then(r=>setContracts(r.data.contracts.map(c=>({value:c.value,label:c.label})))).catch(()=>{});
+    return ()=>controller.abort();
+  },[product,provider]);
+  return <Modal open title={value.id?'编辑持仓':'添加持仓'} onCancel={cancel} onOk={()=>form.submit()} okText="保存并跟踪" cancelText="取消">
+    <Form form={form} layout="vertical" initialValues={value.id?{...value,entry_time:value.entry_time?dayjs(value.entry_time):undefined}:defaults}
+      onFinish={v=>save({...v,id:value.id||String(Date.now()),entry_time:v.entry_time.format(format),
+        symbol:v.product.slice(0,-1)+v.month,reentered:canReenter(v.strategy)&&!!v.reentered})}>
+      <Row gutter={12}>
+        <Col span={12}><Form.Item name="product" label="品种" required>
+          <Select showSearch optionFilterProp="label" options={symbols.map(s=>({value:s.code,label:s.name}))}
+            onChange={p=>form.setFieldsValue({month:undefined,tick:({JM0:0.5,P0:2})[p]??1})}/></Form.Item></Col>
+        <Col span={12}><Form.Item name="provider" label="行情源"><Select options={providers}/></Form.Item></Col>
+        <Col span={12}><Form.Item name="month" label="具体合约月份" rules={[{required:true,pattern:/^\d{2}(0[1-9]|1[0-2])$/,message:'请输入四位年月'}]}>
+          <AutoComplete placeholder="选择或输入，如 2705" options={contracts} filterOption={(s,o)=>o.value.includes(s)}/></Form.Item></Col>
+        <Col span={12}><Form.Item name="tick" label="最小报价单位（请核对）" rules={[{required:true,type:'number',min:0.000001}]}>
+          <InputNumber style={{width:'100%'}} min={0.000001}/></Form.Item></Col>
+      </Row>
+      <Form.Item name="strategy" label="60 分钟分阶段保护">
+        <Select options={watchStrategies}/>
+      </Form.Item>
+      {canReenter(strategy)&&<Form.Item name="reentered" valuePropName="checked" label="这一笔已经是 MA144 重入单"><Switch/></Form.Item>}
+      <Form.Item name="entry_time" label="实际成交时间 · 北京时间（夜盘填自然日）" rules={[{required:true,message:'请选择成交时间'}]}>
+        <DatePicker showTime={{format:'HH:mm'}} format={format} style={{width:'100%'}}/></Form.Item>
+      <Row gutter={10}>
+        <Col span={8}><Form.Item name="side" label="方向"><Segmented options={[{label:'多',value:1},{label:'空',value:-1}]}/></Form.Item></Col>
+        <Col span={9}><Form.Item name="price" label="实际成交价" rules={[{required:true,type:'number',min:0.000001}]}><InputNumber style={{width:'100%'}}/></Form.Item></Col>
+        <Col span={7}><Form.Item name="lots" label="手数" rules={[{required:true,type:'integer',min:1}]}><InputNumber min={1} precision={0} style={{width:'100%'}}/></Form.Item></Col>
+      </Row>
+      <Typography.Text type="secondary">使用策略默认参数。持仓仅保存在此浏览器，不连接交易账户。</Typography.Text>
+    </Form>
+  </Modal>;
+}
+
+function Chart({bars,p,result,pick,dailyRef}) {
+  const {isDark}=useTheme();
+  const colors=getChartPalette(isDark);
+  const times=bars.map(b=>b[0]);
+  const viewport=React.useRef(null);
+  if(!viewport.current)viewport.current=initialWindow(times,p.entry_time);
+  const previousEnd=React.useRef(times.at(-1));
+  const range=refreshedWindow(times,viewport.current,previousEnd.current,p.entry_time);
+  useEffect(()=>{
+    previousEnd.current=times.at(-1);
+    if(range!==viewport.current){
+      viewport.current=range;
+      dailyRef.current?.observe(range[1]);
+    }
+  },[times,range,dailyRef]);
+  const stops=new Map(result?.stops);
+  const chartRef=React.useRef(null);
+  const markers=watchMarkers(times,result);
+  const index=times.findLastIndex(t=>t<=p.entry_time);
+  const points=[];
+  if(index>=0) points.push({coord:[index,p.price],value:p.side===1?'多':p.side===-1?'空':'选',itemStyle:{color:colors.brand}});
+  const guides=[];
+  markers.forEach(m=>{
+    const exit=m.kind==='exit',minor=m.kind==='move';
+    const above=exit?p.side===1:p.side===-1;
+    const y=exit?m.price:bars[m.index][above?4:3];
+    points.push({coord:[m.index,y],symbol:exit?'circle':'diamond',symbolSize:minor?9:14,
+      itemStyle:{color:m.color,borderColor:'#fff',borderWidth:1.5},
+      label:{show:!minor,formatter:m.label+' '+m.price,position:above?'top':'bottom',distance:6,
+        color:'#fff',fontSize:11,fontWeight:600,backgroundColor:m.color,borderRadius:4,padding:[5,7]}});
+    if(!minor)guides.push({xAxis:m.index,label:{show:false},lineStyle:{type:'dashed',width:1.5,color:m.color,opacity:0.65}});
+  });
+  function locate(i){
+    const chart=chartRef.current;
+    if(!chart||chart.isDisposed())return;
+    const start=Math.max(0,Math.min(i-18,times.length-37));
+    chart.dispatchAction({type:'dataZoom',dataZoomIndex:0,startValue:start,endValue:Math.min(start+36,times.length-1)});
+    chart.dispatchAction({type:'showTip',seriesIndex:0,dataIndex:i});
+  }
+  const option={
+    animation:false,grid:[{top:60,left:12,right:76},{left:12,right:76,bottom:67}],legend:{top:0,type:'scroll'},
+    tooltip:{trigger:'axis',confine:true,extraCssText:'max-width:360px;white-space:normal;',axisPointer:{type:'cross'},formatter:items=>{
+      const b=bars[items[0]?.dataIndex];
+      const reasons=markers.filter(m=>m.time===b?.[0]).flatMap(m=>[m.label,...m.details.filter(Boolean)]);
+      return b?[b[0],'开 '+b[1]+' 收 '+b[2],'高 '+b[4]+' 低 '+b[3],'MA20 / 55 / 144',b.slice(5,8).join(' / '),'DIF '+b[8]+' DEA '+b[9],'MACD '+b[10]+' ATR14 '+b[11],'当根有效保护价 '+fmt(stops.get(b[0])),...reasons].join('<br/>'):'';
+    }},
+    dataZoom:watchZoom(times,range),
+    xAxis:[0,1].map(gridIndex=>({gridIndex,type:'category',data:times,axisLabel:{show:gridIndex===1,formatter:t=>t.slice(5)}})),
+    yAxis:[{type:'value',scale:true,position:'right',boundaryGap:['10%','10%']},
+      {gridIndex:1,type:'value',scale:true,position:'right',splitNumber:2,name:'MACD(12,26,9)',nameTextStyle:{align:'right'}}],
+    series:[{name:'60 分钟',type:'candlestick',data:bars.map(b=>b.slice(1,5)),
+      itemStyle:{color:colors.up,color0:colors.down,borderColor:colors.up,borderColor0:colors.down},
+      markPoint:{silent:true,symbolSize:38,data:points},
+      markLine:{silent:true,symbol:'none',data:p.price?[{yAxis:p.price,label:{position:'insideEndTop',formatter:'开仓 '+p.price},lineStyle:{color:colors.brand}},...guides]:[]}},
+      ...[20,55,144].map((n,i)=>({name:'MA'+n,type:'line',showSymbol:false,data:bars.map(b=>b[i+5]),
+        lineStyle:{width:1.3},color:['#df9130',colors.brand,'#9975cf'][i]})),
+      {name:'MACD',type:'bar',xAxisIndex:1,yAxisIndex:1,data:bars.map(b=>b[10]),
+        itemStyle:{color:({value})=>value>=0?colors.up:colors.down}},
+      ...['DIF','DEA'].map((name,i)=>({name,type:'line',xAxisIndex:1,yAxisIndex:1,showSymbol:false,
+        data:bars.map(b=>b[8+i]),lineStyle:{width:1.5},color:i?'#df9130':colors.brand})),
+      {name:'有效保护价',type:'line',step:'end',symbolSize:4,color:'#099c88',data:times.map(t=>stops.get(t)??null)}]
+  };
+  const latest=React.useRef();
+  latest.current=pick;
+  const ready=React.useCallback(instance=>{
+    chartRef.current=instance;
+    instance.on('datazoom',()=>{
+      viewport.current=readWindow(instance);
+      dailyRef.current?.observe(viewport.current[1]);
+    });
+    instance.getZr().on('click',e=>{
+      const pixel=[e.offsetX,e.offsetY];
+      if(instance.containPixel({gridIndex:0},pixel)){
+        const i=Math.round(instance.convertFromPixel({gridIndex:0},pixel)[0]);
+        latest.current(i);
+      }
+    });
+  },[dailyRef]);
+  return <>
+    {markers.length>0&&<Space wrap size={6} style={{marginBottom:8}}>
+      <Typography.Text type="secondary">点击定位</Typography.Text>
+      {markers.filter(m=>m.kind!=='move').map(m=><Button size="small" key={m.kind}
+        onClick={()=>locate(m.index)} style={{color:isDark?undefined:m.color,borderLeft:'4px solid '+m.color}}>
+        {m.label} {(m.kind==='exit'?result.exit.time:m.time).slice(5)} · {m.price}
+      </Button>)}
+    </Space>}
+    <ThemedChart option={option} atr={{period:14,values:bars.map(b=>b[11])}} height="clamp(510px,66vh,820px)" onChartReady={ready}/>
+    {markers.length>0&&<div>◆ 标在启动或提供保护价的 K 线上，收盘确认后下根生效。● 标在实际触发离场的时段。</div>}
+  </>;
+}
+
+function Result({data,p}){
+  const exit=data.exit;
+  const active=data.stop!=null;
+  const amount=x=>fmt((x-p.price)*p.side*p.lots*data.multiplier);
+  const moving=data.reason==='结构止盈';
+  const protection=data.last_protection??data.stop??data.stops.at(-1)?.[1];
+  const started=data.best>=p.price*(data.trail_activate_pct/100);
+  const steps=data.events.filter(e=>e.action.includes('下根生效')||e.action.includes('初始止损'));
+  return <>
+    <Alert showIcon type={exit?'warning':active?'success':'info'}
+      message={exit?'模拟已离场 · '+exit.reason:active?'仍持有 · '+data.reason:'待下一根开盘离场'}
+      description={exit?exit.time+' 参考平仓价 '+exit.price+' '+amount(exit.price)+' 元':active?'触及有效保护价离场，反叉收盘确认后下根反手。':data.status}/>
+    <Row gutter={[10,12]} style={{marginTop:12}}>
+      {[[exit?'最后保护价':'有效止损价',protection],
+        ['移动止盈价',moving?protection:started?'等待收紧':'未启动'],
+        ['初始止损',data.initial],['信号 ATR14',fmt(data.atr)],['2% 保本触发',data.guard],[data.trail_activate_pct+'% 结构启动',data.trail],
+        ...(data.trail_activate_pct!==5?[['5% 参考价（不触发）',data.reference5]]:[]),
+        ['大K线门槛（含跳空）',data.big_candle_pct+'%'],['最高浮盈幅度（已确认）',fmt(data.best/p.price*100)+'%'],
+        ['最近5分钟收盘',data.last],[exit?'参考盈亏（元）':'参考浮盈亏（元）',amount(exit?.price??data.last)]].map(([label,x])=>
+        <Col span={12} key={label}><Statistic title={label} value={x??'—'} groupSeparator="" valueStyle={{fontSize:19}}/></Col>)}
+    </Row>
+    <Typography.Paragraph type="secondary" style={{marginTop:12,marginBottom:0}}>
+      {exit&&<>{data.status}<br/></>}
+      {started
+        ? '已达'+data.trail_activate_pct+'%，按前收至本收同向涨跌幅 ≥ '+data.big_candle_pct+'% 推进保护（含跳空）。'
+        : data.trail_activate_pct+'% 是启动门槛，无固定止盈价。'}
+    </Typography.Paragraph>
+    <div style={{marginTop:10}}>保护价路径 <strong>{steps.map(e=>fmt(e.price)).join(' → ')}</strong></div>
+    {steps.length>1&&<Typography.Text type="secondary">{steps.at(-1).detail}</Typography.Text>}
+    <div><a href="#watch-history">查看逐次调整和离场依据 ↓</a></div>
+  </>;
+}
+
+function Tracker({config,record,save,practice,book,saving,setSaving}){
+  const [p,setP]=useState(record||config);
+  const [saved,setSaved]=useState(null);
+  const [revealed,setRevealed]=useState(false);
+  const [pending,setPending]=useState(null);
+
+  const [info,setInfo]=useState(null);
+  const bars=info?.bars;
+  const [replaying,setReplaying]=useState(false);
+  const [replayError,setReplayError]=useState('');
+  const [data,setData]=useState(null);
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [refresh,setRefresh]=useState(0);
+  const [auto,setAuto]=useState(true);
+  const manual=React.useRef(false);
+  const dailyRef=React.useRef(null);
+  const symbol=config.symbol;
+  const side=p.side;
+  const order=side&&!practice?p:null;
+  useEffect(()=>{
+    const controller=new AbortController();
+    let timer;
+    const {signal}=controller;
+    async function chart(local_only){
+      const {data}=await api.get('/api/strategy/position-chart',{
+        signal,timeout:90000,params:{symbol,provider:config.provider,local_only}
+      });
+      if(data&&!signal.aborted)setInfo({...data,local_only});
+      return data;
+    }
+    async function load(){
+      setBusy(true);setError('');
+      try{
+        const force=manual.current;
+        manual.current=false;
+        const local=!force&&await chart(true).catch(()=>null);
+        if(!signal.aborted&&!local?.current)await chart(false);
+      }catch(e){
+        if(signal.aborted)return;
+        const msg=e.response?.data?.detail;
+        setError(typeof msg==='string'?msg:'行情更新失败，请核对合约或切换行情源');
+      }finally{
+        if(!signal.aborted){
+          setBusy(false);
+          if(auto)timer=setTimeout(()=>setRefresh(n=>n+1),60000);
+        }
+      }
+    }
+    load();
+    return ()=>{controller.abort();clearTimeout(timer)};
+  },[symbol,config.provider,refresh,auto]);
+
+  useEffect(()=>{
+    if(practice)return;
+    setReplayError('');
+    if(!order||!info){setReplaying(false);return}
+    const controller=new AbortController();
+    const {signal}=controller;
+    setReplaying(true);
+    async function replay(){
+      try{
+        const local_only=order.entry_time>=info.bars[0][0];
+        const {data:result}=await api.post('/api/strategy/position-watch',{...order,local_only},{signal,timeout:90000});
+        if(!signal.aborted){
+          if(result.trail_activate_pct==null)throw new Error('old-api');
+          setData(result);
+        }
+      }catch(e){
+        if(signal.aborted)return;
+        const msg=e.response?.data?.detail;
+        setReplayError(e.message==='old-api'||(Array.isArray(msg)&&msg.some(x=>x.loc?.includes('strategy')))
+          ?'当前后端不支持此策略版本，请使用已更新的持仓跟踪服务。':typeof msg==='string'?msg:'持仓回放失败，请核对合约和开仓时间');
+        setData(null);
+      }finally{
+        if(!signal.aborted)setReplaying(false);
+      }
+    }
+    replay();
+    return ()=>controller.abort();
+  },[order,info,practice]);
+  async function enter(s,retry){
+    if(saving)return;
+    setData(null);setReplayError('');
+    if(!practice){setP({...p,side:s});return}
+    const request=retry||{...p,side:s,request_id:randomId()};
+    setSaving(true);setRevealed(false);
+    try{
+      const {data:row}=await api.post('/api/practice/'+book.id+'/trades',request,{timeout:90000});
+      setP({...p,side:s});setSaved(row);setPending(null);
+    }catch(e){
+      if(!e.response||e.response.status>=500)setPending(request);
+      setReplayError(practiceError(e));
+    }finally{setSaving(false)}
+  }
+  function change(values){
+    if(saving||pending)return;
+    setSaved(null);setRevealed(false);
+    setReplayError('');setData(null);
+    setP(old=>({...old,...values,side:null}));
+  }
+  function pick(i){
+    const b=bars[i];
+    if(b&&!saving&&!pending){
+      dailyRef.current?.observe(b[0],true);
+      change({entry_time:b[0],price:b[1],id:undefined,reentered:false});
+    }
+  }
+  const valid=!!p.entry_time&&p.price>0&&p.lots>=1&&p.tick>0&&(!practice||!!book&&!saved&&!saving&&!pending);
+  return <>
+    <Space wrap style={{marginBottom:10}}>
+      <Tag color="blue">{symbol} · 60 分钟</Tag>
+      <Button size="small" icon={<ReloadOutlined/>} loading={busy} onClick={()=>{manual.current=true;setRefresh(n=>n+1)}}>刷新</Button>
+      <Switch size="small" checked={auto} onChange={setAuto}/>每分钟刷新
+      <Typography.Text type="secondary">{info&&'小时线确认至 '+info.confirmed} {info?.updated&&' · 5分钟截至 '+info.updated}</Typography.Text>
+    </Space>
+    {error&&<Alert message={error} type="error" showIcon/>}
+    {replayError&&<Alert message={replayError} type="error" showIcon/>}
+    {pending&&<Button loading={saving} onClick={()=>enter(pending.side,pending)}>重试保存同一笔</Button>}
+    {info?.local_only&&(info.current?<Tag color="green">本地缓存已覆盖最近常规交易时段</Tag>:<Tag color="gold">{busy?'本地缓存 · 正在后台更新':'本地缓存 · 尚未更新'}</Tag>)}
+    {info?.cached&&!info.local_only&&<Alert message="未能取得新行情，仅显示本地缓存，请核对截止时间或切换行情源。" type="warning" showIcon/>}
+    {info&&!info.cached&&info.current===false&&<Tag color="gold">最新时段未确认，休市或行情延迟时请核对截止时间</Tag>}
+    <Row gutter={[14,14]}>
+      <Col xs={24} lg={16}>
+        <Card size="small" title="点击 K 线选择开仓位置" extra={<Tag>北京时间</Tag>}>
+          {bars?<Chart bars={bars} p={p} result={data} pick={pick} dailyRef={dailyRef}/>:<Empty style={{margin:'140px auto'}} description={busy?'正在加载合约 K 线…':'暂无图形'}/>}
+          <Typography.Text type="secondary">滚轮缩放，拖动查看后续走势。点选开仓不会移动图表。按所选 K 线开盘成交，ATR 取上一根收盘值。绿色阶梯线为当根有效保护价。</Typography.Text>
+        </Card>
+      </Col>
+      <Col xs={24} lg={8}>
+        {bars&&<WatchDaily ref={dailyRef} info={info} entry={p.entry_time}/>}
+        <Card size="small" title={p.entry_time||'请在左图选择 K 线'} extra={side?<Tag color={side===1?'red':'green'}>{side===1?'多单':'空单'}</Tag>:null}>
+          <Space direction="vertical" style={{width:'100%'}} size={12}>
+            <Select disabled={saving||!!pending} style={{width:'100%'}} value={p.strategy} onChange={strategy=>{if(practice)return change({strategy,reentered:false});setData(null);setP({...p,strategy,reentered:false})}}
+              options={watchStrategies}/>
+            <Row gutter={8}>
+              {[['price','开仓价'],['lots','手数'],['tick','最小变动价位']].map(([key,label],i)=>
+                <Col span={[9,6,9][i]} key={key}>{label}<InputNumber aria-label={label} style={{width:'100%'}} min={i===1?1:0.000001} precision={i===1?0:undefined} value={p[key]} onChange={x=>change({[key]:x})}/></Col>)}
+            </Row>
+            {canReenter(p.strategy)&&<Space><Switch size="small" checked={p.reentered} onChange={reentered=>change({reentered})}/>本笔为 MA144 重入单</Space>}
+            <Row gutter={8}>{[1,-1].map(s=><Col span={12} key={s}>
+              <Button block type="primary" style={valid?{background:s===1?'#cf4149':'#08856b'}:{}} disabled={!valid} onClick={()=>enter(s)}>{s===1?'开多':'开空'}</Button>
+            </Col>)}</Row>
+            {practice?<>{saved?<><Alert type="success" showIcon message={'已存入「'+book.name+'」'} description={'初始止损 '+saved.outcome.initial+' · 保本触发 '+saved.outcome.guard+' · 结构启动 '+saved.outcome.trail+'。点选其他 K 线继续练习。'}/>
+              <Button block onClick={()=>{setRevealed(!revealed);setData(revealed?null:saved.outcome)}}>{revealed?'隐藏本笔结果':'查看本笔结果'}</Button>
+              {data&&<Result data={data} p={p}/>}</>:<Typography.Text type="secondary">{saving?'正在回放并保存…':!book?'请先选择练习记录或输入名称保存。':'点击开多或开空，自动保存本次模拟交易。结果默认隐藏。'}</Typography.Text>}</>:
+              data?<><Result data={data} p={p}/><Button block onClick={()=>save({...p,id:p.id||String(Date.now())})}>{p.id?'更新跟踪记录':'保存到跟踪列表'}</Button></>:
+              <Typography.Text type="secondary">{side&&replaying?'正在逐根回放…':'选择方向后，回放至最新行情。仅模拟，不发送委托。'}</Typography.Text>}
+          </Space>
+        </Card>
+      </Col>
+    </Row>
+    {data?.notes.map(note=><Alert key={note} style={{marginTop:10}} type="warning" message={note} showIcon/>)}
+    {data&&<Card id="watch-history" style={{marginTop:14}} title="保护价变动与离场依据" extra={<Tag>ATR 取自 {data.signal}</Tag>}>
+      <Table size="small" pagination={false} rowKey={r=>r.time+r.action} scroll={{x:800}} dataSource={data.events}
+        columns={[{title:'北京时间',dataIndex:'time'},{title:'策略事件',dataIndex:'action'},{title:'相关价位',dataIndex:'price',render:fmt},{title:'计算依据与生效时间',dataIndex:'detail',render:v=>v||'—'}]}/>
+    </Card>}
+  </>;
+}
+
+function defaultMonth(){
+  const now=new Date();
+  const target=new Date(Date.UTC(now.getFullYear(),now.getMonth()+2,1));
+  while(![0,4,8].includes(target.getUTCMonth()))target.setUTCMonth(target.getUTCMonth()+1);
+  return target.toISOString().slice(2,7).replace('-','');
+}
+
+export default function PositionWatch(){
+  const [practice,setPractice]=useState(false);
+  const [book,setBook]=useState(null);
+  const [saving,setSaving]=useState(false);
+  const [list,setList]=useState(()=>{try{return JSON.parse(localStorage.getItem(storage))||[]}catch{return []}});
+  const [record,setRecord]=useState(null);
+  const [symbols,setSymbols]=useState(fallback);
+  const [contracts,setContracts]=useState([]);
+  const [product,setProduct]=useState('JM0');
+  const [provider,setProvider]=useState('tqsdk');
+  const [months,setMonths]=useState(()=>({'tqsdk:JM0':defaultMonth()}));
+  const monthKey=provider+':'+product;
+  const month=months[monthKey]??'';
+  const [loadingMonths,setLoadingMonths]=useState(false);
+  const [monthError,setMonthError]=useState(false);
+  const [editing,setEditing]=useState(null);
+  const symbol=product.slice(0,-1)+month;
+  useEffect(()=>{
+    api.get('/api/symbols?market_type=futures').then(r=>setSymbols(r.data.futures)).catch(()=>{});
+  },[]);
+  useEffect(()=>{
+    const controller=new AbortController();
+    setContracts([]);setLoadingMonths(true);setMonthError(false);
+    api.get('/api/futures/contracts',{params:{symbol:product,data_provider:provider},signal:controller.signal,timeout:15000})
+      .then(r=>{
+        if(controller.signal.aborted)return;
+        const options=r.data.contracts.map(c=>({value:c.value,label:c.label}));
+        setContracts(options);
+        if(!options.length)setMonthError(true);
+      }).catch(()=>{if(!controller.signal.aborted)setMonthError(true)})
+      .finally(()=>{if(!controller.signal.aborted)setLoadingMonths(false)});
+    return ()=>controller.abort();
+  },[product,provider]);
+  function update(items){
+    localStorage.setItem(storage,JSON.stringify(items));
+    setList(items);setEditing(null);
+  }
+  function select(item){
+    setRecord(item);
+    if(item){setProduct(item.product);setProvider(item.provider);setMonths(old=>({...old,[item.provider+':'+item.product]:item.month}))}
+  }
+  function save(p){
+    update([p,...list.filter(x=>x.id!==p.id)]);
+    select(p);
+  }
+  const config={...defaults,product,provider,month,symbol,side:null,tick:({JM0:0.5,P0:2})[product]??1};
+  return <>
+    <Card size="small" style={{marginBottom:12}}>
+      <Space wrap>
+        <Select disabled={saving} aria-label="品种" showSearch optionFilterProp="label" style={{width:155}} value={product} onChange={v=>{setProduct(v);select(null)}}
+          options={symbols.map(s=>({value:s.code,label:s.name}))}/>
+        <AutoComplete disabled={saving} aria-label="合约月份" style={{width:205}} value={month} onChange={v=>{setMonths(old=>({...old,[monthKey]:v}));select(null)}}
+          placeholder={loadingMonths?'正在加载月份…':'选择合约或输入年月'} options={contracts} allowClear
+          filterOption={(v,o)=>v.length===4||o.value.includes(v)}/>
+        <Select disabled={saving} options={providers} value={provider} onChange={v=>{setProvider(v);select(null)}}/>
+        <Switch aria-label="练习模式" disabled={saving} checked={practice} onChange={v=>{select(null);setPractice(v)}}/>练习模式
+        {!practice&&<>
+        <Select style={{width:285}} allowClear placeholder="已保存的持仓" value={record?.id}
+          options={list.map(p=>({value:p.id,label:title(p)}))} onChange={v=>select(list.find(p=>p.id===v)||null)}/>
+        {record&&<>
+          <Button onClick={()=>setEditing(record)}>编辑记录</Button>
+          <Popconfirm title="移除本地记录？" onConfirm={()=>{update(list.filter(p=>p.id!==record.id));select(null)}}><Button danger>移除</Button></Popconfirm>
+        </>}
+        <Button type="text" onClick={()=>setEditing({ ...config,id:'manual',side:1 })}>手动录入</Button>
+        </>}
+      </Space>
+    </Card>
+    {practice&&<PracticeBook book={book} select={setBook} disabled={saving}/>}
+    {monthError&&<Alert type="warning" message="合约列表暂不可用，可以直接输入四位年月。"/>}
+    {/^\d{2}(0[1-9]|1[0-2])$/.test(month)?<Tracker key={JSON.stringify([provider,symbol,record,practice,practice&&book?.id])} config={config} record={record} save={save} practice={practice} book={book} saving={saving} setSaving={setSaving}/>:
+      <Alert type="info" message="请选择具体合约或输入四位年月，如 2705"/>}
+    <Typography.Paragraph type="secondary" style={{marginTop:12}}>请核对合约和最小变动价位。按已完成 5 分钟线检查触价，时间标为该线起点。仅供回放，未计费用和滑点。{practice?'练习记录保存在项目数据库，同名可跨合约续记。':'普通跟踪记录只存本机浏览器。'}</Typography.Paragraph>
+    {editing&&<Editor value={editing} cancel={()=>setEditing(null)} save={v=>save({...v,id:v.id==='manual'?String(Date.now()):v.id})}/>}
+  </>;
+}

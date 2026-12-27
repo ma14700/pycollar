@@ -109,12 +109,42 @@ import { defaultStrategyParameters, configuredStrategyValues, buildStrategyParam
 import { createBacktestTask } from '../src/utils/backtestTask.js';
 import { buildBacktestSaveRequests } from '../src/utils/backtestSave.js';
 
-test('all strategy configurations default to two lots and preserve per-strategy edits', () => {
+test('stage guard defaults to one lot, other strategies to two, with editable sizes', () => {
     for (const { value: name } of strategyOptions) {
-        assert.equal(configuredStrategyValues(name, {}).fixed_size, 2, name);
-        assert.equal(buildStrategyParameters(name, {}).fixed_size, 2, name);
+        const lots = ['MA20MA55StageGuardCStrategy','MA20MA55StageGuardC1Strategy','MA20MA55StageGuardC2Strategy','MA20MA55StageGuardCATR1Strategy','MA20MA55StageGuardCATR2Strategy','MA20MA55StageGuardStrategy','MA20MA55Dual90Strategy'].includes(name) ? 1 : 2;
+        assert.equal(configuredStrategyValues(name, {}).fixed_size, lots, name);
+        assert.equal(buildStrategyParameters(name, {}).fixed_size, lots, name);
         assert.equal(buildStrategyParameters(name, configuredStrategyValues(name, {}, { fixed_size: 4 })).fixed_size, 4, name);
     }
+});
+
+test('C-ATR presets expose ATR-scaled defaults and validate thresholds', () => {
+    for (const [name, sl] of [
+        ['MA20MA55StageGuardCATR1Strategy', 1],
+        ['MA20MA55StageGuardCATR2Strategy', 1.25],
+    ]) {
+        const defaults = defaultStrategyParameters(name);
+        assert.equal(defaults.sl_atr, sl);
+        assert.equal(defaults.guard_atr, 3);
+        assert.equal(defaults.trail_atr, 5);
+        assert.equal(defaults.big_atr, 2);
+        assert.equal(defaults.reenter_after_stop, true);
+        const built = buildStrategyParameters(name, defaults);
+        assert.equal(built.sl_atr, sl);
+        assert.equal(built.guard_atr, 3);
+        assert.equal(built.trail_atr, 5);
+        assert.equal(built.big_atr, 2);
+        assert.equal(built.fixed_size, 1);
+        assert.throws(() => buildStrategyParameters(name, { ...defaults, guard_atr: 5, trail_atr: 5 }));
+        assert.throws(() => buildStrategyParameters(name, { ...defaults, big_atr: 0 }));
+    }
+});
+
+test('fixed risk crossover strategy matches backend default for reentry', () => {
+    const name = 'MA20MA55FixedRiskStrategy';
+    assert.equal(defaultStrategyParameters(name).reenter_after_stop, false);
+    assert.equal(buildStrategyParameters(name, {}).reenter_after_stop, false);
+    assert.equal(buildStrategyParameters(name, { reenter_after_stop: true }).reenter_after_stop, true);
 });
 
 test('ATR 3R strategy preserves independent defaults and exit switch', () => {

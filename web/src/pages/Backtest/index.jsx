@@ -16,7 +16,7 @@ import DataProviderSelect from '../../components/DataProviderSelect';
 import { applyContractBacktest, normalizeContractMonths, buildBacktestTargets } from '../../utils/contractBacktest';
 import BacktestLoading from '../../components/BacktestLoading';
 import { DEFAULT_INITIAL_CASH, defaultTradingSymbol } from '../../utils/tradingDefaults';
-import { strategyParameterKeys, pickStrategyParameters, configuredStrategyValues, buildStrategyParameters, OPTIMIZABLE_STRATEGIES, requiresFutures60 } from '../../utils/backtestStrategies';
+import { usesStageReentry, STAGE_GUARD, strategyParameterKeys, pickStrategyParameters, configuredStrategyValues, buildStrategyParameters, OPTIMIZABLE_STRATEGIES, requiresFutures60 } from '../../utils/backtestStrategies';
 
 import StrategyConfigFields from './StrategyConfigFields';
 import BacktestContractFields from './BacktestContractFields';
@@ -228,6 +228,10 @@ const BacktestPage = () => {
 
     try {
       if (!selectedStrategies.length) throw new Error('请至少选择一个策略');
+      if (selectedStrategies.some(s => usesStageReentry(s) || s === STAGE_GUARD) &&
+          (Number(values.entry_delay_bars) > 1 || Number(values.exit_delay_bars) > 1)) {
+          throw new Error('分阶段保护要求下一根开盘执行，请将开平仓延迟设为0');
+      }
       if (selectedStrategies.some(requiresFutures60) && (values.period !== '60' || values.market_type !== 'futures')) {
           throw new Error('所选策略需要使用期货 60 分钟周期');
       }
@@ -381,7 +385,7 @@ const BacktestPage = () => {
                     }}
                 </Form.Item>
 
-                <BacktestContractFields contracts={contracts} disabled={loading}
+                <BacktestContractFields contracts={contracts} disabled={loading} selectedStrategies={selectedStrategies}
                     only159Contracts={only159Contracts} onChange={onContractChange} />
 
                 <ContractInfo 

@@ -1,0 +1,10 @@
+export const DUAL90 = 'MA20MA55Dual90Strategy';
+export const STAGE_C = 'MA20MA55StageGuardCStrategy';
+export const STAGE_C1 = 'MA20MA55StageGuardC1Strategy';
+export const STAGE_C2 = 'MA20MA55StageGuardC2Strategy';
+export const STAGE_CATR = 'MA20MA55StageGuardCATRStrategy';
+export const STAGE_CATR1 = 'MA20MA55StageGuardCATR1Strategy';
+export const STAGE_CATR2 = 'MA20MA55StageGuardCATR2Strategy';
+export const isStageCATR = name => [STAGE_CATR, STAGE_CATR1, STAGE_CATR2].includes(name);
+export const isStageC = name => [STAGE_C, STAGE_C1, STAGE_C2].includes(name) || isStageCATR(name);
+export const usesStageReentry = name => name === DUAL90 || isStageC(name);

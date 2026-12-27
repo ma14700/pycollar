@@ -40,6 +40,7 @@ class BlindPractice(unittest.TestCase):
 
     def test_lock_and_review(self):
         engine = create_engine('sqlite://')
+        self.addCleanup(engine.dispose)
         BlindExercise.__table__.create(engine)
         at, q = sample(15)
         with Session(engine) as db:

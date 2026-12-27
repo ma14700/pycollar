@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from .bar_clock import beijing_index, labels_bar_end
+from .bar_clock import beijing_index, labels_bar_end, bar_ends
 from .daily_macd import align_daily_macd
 from .synthetic_hour import synthesize_hour
 
@@ -35,7 +35,7 @@ def prepare_market(fetch, *, symbol, period, market_type, data_provider, data_so
                    start_date, end_date, start, end, contract_info, params, required_bars=None,
                    as_of=None, history_start=None, max_history_bars=None,
                    synthesize_60=False, use_daily_macd=False, daily_history_start=None,
-                   use_quarter_protection=False):
+                   use_quarter_protection=False, use_dual90=False):
     options = {'synthesize_60': True} if synthesize_60 and period == '60' and not use_quarter_protection else {}
     execution_quarters = {} if use_quarter_protection else None
     source_period = '15' if use_quarter_protection else period
@@ -105,4 +105,24 @@ def prepare_market(fetch, *, symbol, period, market_type, data_provider, data_so
         except Exception as error:
             raise RuntimeError('日线MACD过滤数据获取或计算失败') from error
 
+    if use_dual90:
+        daily = fetch(**selection, period='daily', start_date=None)
+        bars = align_dual90(bars, daily, data_provider)
     return PreparedMarket(bars, warning, execution_quarters)
+
+
+def align_dual90(bars, daily, provider):
+    """Commodity daily close becomes available at 15:00 Beijing, including the last hourly bar."""
+    if daily is None or len(daily) < 56:
+        raise InsufficientMarketHistory('双周期过滤至少需要56根日线')
+    days = daily[['Close', 'Low', 'High']].copy()
+    days.index = beijing_index(days.index).normalize() + pd.Timedelta(hours=15)
+    if days.index.has_duplicates or days.index.hasnans:
+        raise ValueError('日线日期缺失或重复')
+    days = days.sort_index()
+    # Sign of the change in SMA55 equals the sign of close[t] - close[t-55].
+    days['Slope'] = days.Close.diff(55)
+    aligned = days.reindex(bar_ends(bars, '60', provider), method='ffill')
+    if aligned.Slope.isna().all():
+        raise InsufficientMarketHistory('回测区间内没有足够的已收盘日线')
+    return bars.assign(**{'Day' + key: aligned[key].values for key in days})

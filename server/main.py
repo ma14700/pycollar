@@ -18,7 +18,8 @@ import akshare as ak
 import datetime
 from core.engine import BacktestEngine
 from core.errors import internal_error, unexpected_error
-from core.database import init_db, SimulationRecord, BacktestNote
+from core.database import init_db, SimulationRecord, BacktestNote, PracticeBook, PracticeTrade
+from core.practice import open_book, append_trade, refresh_trade, trade_data
 from core.backtest_notes import BacktestNotePayload, save_note, note_summary
 from core.data_loader import fetch_futures_data
 from core.constants import DEFAULT_FIXED_LOTS, DEFAULT_INITIAL_CASH, FUTURES_MULTIPLIERS, FUTURES_NAMES
@@ -30,6 +31,7 @@ from core.market_cache import MarketCache, ResourceValue
 from core.candle_compare import compare_market_candles
 from core.cross_probability import market_cross_probability
 from core.year_cross import year_cross
+from core.position_watch import watch_position, watch_chart
 from core.trend_scan import scan_index
 from core.simulated_market import load_replay_market, load_replay_daily
 from core.simulation_history import save_snapshot, SnapshotConflict, simulation_page, summarize as simulation_summary
@@ -642,6 +644,76 @@ class DualTfCrossBacktestRequest(BaseModel):
     max_entries_per_day: int = Field(default=2, ge=1, le=20)
     daily_loss_limit_pct: float = Field(default=3.0, ge=0.0, le=50.0, allow_inf_nan=False)
     avoid_tail_minutes: bool = True
+
+
+@app.get('/api/strategy/position-chart')
+def position_chart(symbol: str = Query(pattern=r'^[A-Z]{1,6}\d{2}(0[1-9]|1[0-2])$'),
+                   provider: Literal['tqsdk','gm','tdx'] = 'tqsdk', local_only: bool = False):
+    try:
+        return watch_chart(symbol, provider, local_only)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    except Exception:
+        raise internal_error('无法读取合约行情，请切换行情源') from None
+
+
+class WatchRequest(BaseModel):
+    local_only: bool = False
+    symbol: str = Field(pattern=r'^[A-Z]{1,6}\d{2}(0[1-9]|1[0-2])$')
+    provider: Literal['tqsdk','gm','tdx']
+    strategy: Literal['A','C','C1','C2']
+    entry_time: str = Field(pattern=r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$')
+    price: float = Field(gt=0, allow_inf_nan=False)
+    tick: float = Field(gt=0, allow_inf_nan=False)
+    side: Literal[1,-1]
+    lots: int = Field(ge=1)
+    reentered: bool = False
+
+
+@app.post('/api/strategy/position-watch')
+def position_watch(request: WatchRequest):
+    try:
+        return watch_position(**request.model_dump())
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    except Exception:
+        raise internal_error('无法读取持仓行情，请核对合约或切换行情源') from None
+
+
+class PracticeName(BaseModel):
+    name: str
+
+
+class PracticeOrder(WatchRequest):
+    request_id: UUID
+
+
+@app.get('/api/practice')
+def practice_books(db: Session = Depends(get_db)):
+    return [dict(id=b.id, name=b.name) for b in db.query(PracticeBook).order_by(PracticeBook.id.desc())]
+
+
+@app.post('/api/practice')
+def practice_open(payload: PracticeName, db: Session = Depends(get_db)):
+    book = open_book(db, payload.name)
+    return dict(id=book.id, name=book.name)
+
+
+@app.get('/api/practice/{book_id}/trades')
+def practice_history(book_id: int, db: Session = Depends(get_db)):
+    rows = db.query(PracticeTrade).filter_by(book_id=book_id).order_by(PracticeTrade.id.desc())
+    return [trade_data(row) for row in rows]
+
+
+@app.post('/api/practice/{book_id}/trades')
+def practice_append(book_id: int, payload: PracticeOrder, db: Session = Depends(get_db)):
+    entry = payload.model_dump(exclude={'request_id', 'local_only'})
+    return trade_data(append_trade(db, book_id, str(payload.request_id), entry))
+
+
+@app.post('/api/practice/{book_id}/trades/{trade_id}/refresh')
+def practice_refresh(book_id: int, trade_id: int, db: Session = Depends(get_db)):
+    return trade_data(refresh_trade(db, book_id, trade_id))
 
 
 @app.get('/api/strategy/year-cross')

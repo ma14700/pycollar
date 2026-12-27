@@ -311,6 +311,7 @@ const ChartPanel = ({ chartType, results, onChartClick, visibleBars, height }) =
       )}
       <ThemedChart
         chartKey={chartKey}
+        atr={klineObj.atr ?? { period: data.strategy_info?.params?.atr_period }}
         option={option}
         height={chartHeight}
         onEvents={onChartClick ? { click: onChartClick } : undefined}
