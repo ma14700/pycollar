@@ -6,6 +6,7 @@ import dayjs from 'dayjs';
 import api from '../utils/api';
 import PracticeBook from './PracticeBook';
 import WatchSession from './WatchSession';
+import HoldingsModal from './HoldingsModal';
 import {sessionTrade,addTrade} from '../utils/watchSession';
 import {practiceError} from '../utils/practiceError';
 import WatchDaily from './WatchDaily';
@@ -507,6 +508,8 @@ export default function PositionWatch(){
   const [saving,setSaving]=useState(false);
   const [list,setList]=useState(()=>{try{return JSON.parse(localStorage.getItem(storage))||[]}catch{return []}});
   const [record,setRecord]=useState(null);
+  const [showHoldings,setShowHoldings]=useState(false);
+  const [viewId,setViewId]=useState(0);
   const [symbols,setSymbols]=useState(fallback);
   const [contracts,setContracts]=useState([]);
   const [product,setProduct]=useState('JM0');
@@ -554,6 +557,15 @@ export default function PositionWatch(){
     setRecord(item);
     if(item){setProduct(item.product);setProvider(item.provider);setMonths(old=>({...old,[item.provider+':'+item.product]:item.month}))}
   }
+  function openPosition(item){
+    setShowHoldings(false);
+    select(item);
+    setViewId(v=>v+1);
+  }
+  function removePosition(item){
+    update(list.filter(p=>p.id!==item.id));
+    if(record?.id===item.id)select(null);
+  }
   function save(p){
     update([p,...list.filter(x=>x.id!==p.id)]);
     if(live)select(p);
@@ -576,11 +588,12 @@ export default function PositionWatch(){
           filterOption={(v,o)=>v.length===4||o.value.includes(v)}/>
         <Select disabled={saving} options={providers} value={provider} onChange={v=>{setProvider(v);select(null)}}/>
         {live&&<>
+        <Button type="primary" disabled={saving} onClick={()=>setShowHoldings(true)}>全部持仓（{list.length}）</Button>
         <Select disabled={saving} style={{width:285}} allowClear placeholder="已保存的持仓" value={record?.id}
           options={list.map(p=>({value:p.id,label:title(p)}))} onChange={v=>select(list.find(p=>p.id===v)||null)}/>
         {record&&<>
           <Button disabled={saving} onClick={()=>setEditing(record)}>编辑记录</Button>
-          <Popconfirm disabled={saving} title="移除本地记录？" onConfirm={()=>{update(list.filter(p=>p.id!==record.id));select(null)}}><Button disabled={saving} danger>移除</Button></Popconfirm>
+          <Popconfirm disabled={saving} title="移除本地记录？" onConfirm={()=>removePosition(record)}><Button disabled={saving} danger>移除</Button></Popconfirm>
         </>}
         <Button disabled={saving} onClick={()=>addPosition()}>手动录入</Button>
         </>}
@@ -588,7 +601,7 @@ export default function PositionWatch(){
     </Card>
     {practice&&<PracticeBook book={book} select={setBook} disabled={saving} Review={PracticeReview} revision={revision}/>}
     {monthError&&<Alert type="warning" message="合约列表暂不可用，可以直接输入四位年月。"/>}
-    {/^\d{2}(0[1-9]|1[0-2])$/.test(month)?<Tracker key={JSON.stringify([provider,symbol,record,mode,practice&&book?.id])} live={live} addPosition={addPosition} config={config} record={record} save={save} practice={practice} book={book} saving={saving} setSaving={setSaving} remember={remember}/>:
+    {/^\d{2}(0[1-9]|1[0-2])$/.test(month)?<Tracker key={JSON.stringify([provider,symbol,record,mode,practice&&book?.id,viewId])} live={live} addPosition={addPosition} config={config} record={record} save={save} practice={practice} book={book} saving={saving} setSaving={setSaving} remember={remember}/>:
       <Alert type="info" message="请选择具体合约或输入四位年月，如 2705"/>}
     <Typography.Paragraph type="secondary" style={{marginTop:12}}>请核对合约和最小变动价位。按已完成 5 分钟线检查触价，时间标为该线起点。仅供回放，未计费用和滑点。{practice?'练习记录保存在项目数据库，同名可跨合约续记。':'持仓记录只存本机浏览器，请在持仓模式查看。'}</Typography.Paragraph>
     {!live&&<WatchSession rows={session} book={book} tracked={list} track={save} Review={PracticeReview}
@@ -596,6 +609,9 @@ export default function PositionWatch(){
         setSession(old=>old.map(r=>r.key===key?{...r,books:[...r.books,name]}:r));
         setRevision(n=>n+1);
       }}/> }
+    {live&&showHoldings&&<HoldingsModal list={list} current={record} close={()=>setShowHoldings(false)}
+      openPosition={openPosition} edit={setEditing} remove={removePosition} add={()=>addPosition()}
+      Review={PracticeReview} providers={providers}/>}
     {editing&&<Editor value={editing} cancel={()=>setEditing(null)} save={v=>save({...v,id:v.id==='manual'?String(Date.now()):v.id})}/>}
   </>;
 }

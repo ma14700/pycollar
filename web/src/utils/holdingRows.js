@@ -1,0 +1,35 @@
+export function holdingRows(list,results,query,filter){
+  const needle=query.trim().toUpperCase();
+  return list.map(entry=>{
+    const value=results.get(entry);
+    const outcome=value?.outcome;
+    const status=!value?'计算中':value.error?'行情不足':outcome.exit?'模拟离场':outcome.stop==null?'待离场':'持有中';
+    const price=outcome?.exit?.price??outcome?.last;
+    const pnl=price==null?null:(price-entry.price)*entry.side*entry.lots*outcome.multiplier;
+    return {entry,status,price,pnl,outcome,error:value?.error};
+  }).filter(({entry,status})=>
+    (filter==='全部'||status===filter)&&
+    [entry.symbol,entry.strategy,entry.entry_time].some(v=>v.toUpperCase().includes(needle)));
+}
+
+// Limit concurrent local replays. A failed contract must not block other rows.
+export async function loadHoldings(entries,signal,load,receive){
+  const queue=entries.values();
+  async function worker(){
+    while(!signal.aborted){
+      const {value:entry,done}=queue.next();
+      if(done)return;
+      let value;
+      try{
+        const {data}=await load(entry,signal);
+        value={outcome:{...data}};
+        delete value.outcome.bars;
+      }catch(e){
+        const detail=e.response?.data?.detail;
+        value={error:typeof detail==='string'?detail:'读取失败，请打开持仓刷新行情后重试。'};
+      }
+      if(!signal.aborted)receive(entry,value);
+    }
+  }
+  await Promise.all([worker(),worker()]);
+}

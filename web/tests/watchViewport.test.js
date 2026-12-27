@@ -8,11 +8,13 @@ const times=Array.from({length:170},(_,i)=>new Date(Date.UTC(2026,8,1,i)).toISOS
 test('holding mode follows newest bars with an old entry until the user scrolls away',()=>{
   const first=times.slice(0,160);
   const range=initialWindow(first,times[20],true);
-  assert.deepEqual(range,[times[104],times[159]]);
-  assert.deepEqual(refreshedWindow(times,range,first.at(-1),times[20],true),[times[114],times[169]]);
+  assert.deepEqual(range,[times[40],times[159]]);
+  assert.deepEqual(refreshedWindow(times,range,first.at(-1),times[20],true),[times[50],times[169]]);
+  assert.deepEqual(refreshedWindow(times,[times[130],times[159]],first.at(-1),times[20],true),[times[140],times[169]]);
   const past=[times[10],times[65]];
   assert.deepEqual(refreshedWindow(times,past,first.at(-1),times[20],true),past);
-  assert.deepEqual(initialWindow(times,null,true),[times[114],times[169]]);
+  assert.deepEqual(initialWindow(times,null,true),[times[50],times[169]]);
+  assert.deepEqual(initialWindow(times.slice(0,80),null,true),[times[0],times[79]]);
 });
 
 test('saved trade overview includes entry and intrabar exit, or the last saved bar',()=>{

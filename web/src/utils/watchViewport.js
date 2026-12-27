@@ -1,7 +1,8 @@
 // Use timestamps so a cache refresh can prepend or append history without scrolling.
 export function initialWindow(times, entry, live=false) {
   const end = live ? times.length-1 : entry ? Math.max(0, times.findLastIndex(t => t <= entry)) : Math.min(55, times.length - 1);
-  return [times[Math.max(0, end - 55)], times[end]];
+  const count = live ? 120 : 56;
+  return [times[Math.max(0, end - count + 1)], times[end]];
 }
 
 export function refreshedWindow(times, range, previousEnd, entry, live=false) {
