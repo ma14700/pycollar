@@ -3,7 +3,7 @@ from tempfile import TemporaryDirectory
 from pathlib import Path
 from unittest.mock import patch
 import pandas as pd
-from server.core.position_watch import replay, watch_chart, last_scheduled_close
+from server.core.position_watch import replay, watch_chart, last_scheduled_close, daily_prefix
 from server.core.synthetic_hour import trading_hour_windows
 
 
@@ -20,6 +20,12 @@ class PositionWatchTest(unittest.TestCase):
     def run_at(self, time, strategy='A', side=1):
         return replay(self.raw,'JM2605','tqsdk',self.entry,100.,side,1,strategy,.5,False,
                       pd.Timestamp('2026-03-06 '+time))
+
+    def test_daily_history_excludes_first_visible_trading_day(self):
+        daily=self.raw.resample('D').first().dropna()
+        with patch('server.core.position_watch.MarketCache.latest_candles',return_value=daily):
+            rows=daily_prefix('JM2605','tqsdk','2026-03-06')
+            self.assertEqual(rows[-1],['2026-03-05',100.,100.,99.5,100.5])
 
     def test_local_chart_reuses_hours_and_rebuilds_after_correction(self):
         raw = self.raw.assign(Volume=1., OpenInterest=2.)

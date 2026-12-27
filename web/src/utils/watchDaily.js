@@ -19,6 +19,15 @@ export function watchDaily(info, time, atOpen=false) {
       day[3]=Math.max(day[3],h);
     }
   }
+  // Prefer official OHLC for completed days. Never replace the observed day.
+  if(info.daily_prefix?.length){
+    const history=new Map(dates.map((day,i)=>[day,candles[i]]));
+    for(const [day,...ohlc] of info.daily_prefix){
+      if(day<days[warmup.length]&&day<dates.at(-1))history.set(day,ohlc);
+    }
+    dates.splice(0,dates.length,...Array.from(history.keys()).sort());
+    candles.splice(0,candles.length,...dates.map(day=>history.get(day)));
+  }
   const closes=candles.map(d=>d[1]);
   const ma=n=>closes.map((_,i)=>i+1<n?null:closes.slice(i+1-n,i+1).reduce((a,b)=>a+b,0)/n);
   let fast=closes[0],slow=fast,signal=0;

@@ -49,7 +49,9 @@ export function withAtrPanel(option, stored) {
     top: index === 1 ? '64%' : equity ? '68%' : '74%',
     ...(equity ? { height: '9%' } : { bottom }) });
   xAxis.push({ ...(equity ? xAxis[0] : dates), gridIndex: index });
-  const axis = yAxis.at(-1);
+  // An overlay can have its own y axis on the price grid.
+  const axis = yAxis.find(a=>a.gridIndex===index-1) ?? yAxis.at(-1);
+  const atrAxisIndex = yAxis.length;
   yAxis.push({ type: 'value', scale: true, gridIndex: index, position: axis.position,
     splitNumber: 2, splitLine: axis.splitLine, name, nameGap: 6,
     nameTextStyle: { fontSize: 11, color, align: axis.position === 'right' ? 'right' : 'left' },
@@ -61,7 +63,7 @@ export function withAtrPanel(option, stored) {
     axisPointer: { ...option.axisPointer, link: [{ xAxisIndex: 'all' }] },
     dataZoom: option.dataZoom?.map(z => ({ ...z, xAxisIndex: xAxis.map((_, i) => i) })),
     series: [...option.series, {
-      id: 'wilder-atr', type: 'line', name, xAxisIndex: index, yAxisIndex: index,
+      id: 'wilder-atr', type: 'line', name, xAxisIndex: index, yAxisIndex: atrAxisIndex,
       data: values.map(v => Number.isFinite(v) ? Number(v.toFixed(5)) : null),
       showSymbol: false, connectNulls: false, lineStyle: { color, width: 1.6 }, itemStyle: { color },
     }],

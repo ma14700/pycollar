@@ -303,8 +303,11 @@ class MarketCache:
             return frame
 
     def latest_minutes(self, provider, symbol, start):
+        return self.latest_candles(provider, symbol, start, '5')
+
+    def latest_candles(self, provider, symbol, start, period):
         """Read only the latest connected coverage, without contacting the vendor."""
-        key = (TDX_CACHE_VERSION if provider == 'tdx' else provider, symbol, '5')
+        key = (TDX_CACHE_VERSION if provider == 'tdx' else provider, symbol, period)
         with self._connect() as db:
             intervals, _, _ = self._state(db, key)
             if not intervals:

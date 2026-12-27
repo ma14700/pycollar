@@ -112,17 +112,16 @@ function Chart({bars,p,result,pick,dailyRef,reviewRange}) {
   const markers=watchMarkers(times,result);
   const index=times.findLastIndex(t=>t<=p.entry_time);
   const points=[];
-  if(index>=0) points.push({coord:[index,p.price],value:p.side===1?'多':p.side===-1?'空':'选',itemStyle:{color:colors.brand}});
-  const guides=[];
+  const entryLabel=p.side===1?'开多':p.side===-1?'开空':'选中';
+  const badge=(text,color)=>({show:true,formatter:()=>text,position:'top',distance:2,
+    color:'#fff',fontSize:11,backgroundColor:color,padding:[3,5],borderRadius:3});
+  if(index>=0) points.push({value:[index,0],symbol:'circle',symbolSize:7,symbolOffset:[0,-5],
+    label:badge(entryLabel+' '+p.price,colors.brand),itemStyle:{color:colors.brand}});
   markers.forEach(m=>{
     const exit=m.kind==='exit',minor=m.kind==='move';
-    const above=exit?p.side===1:p.side===-1;
-    const y=exit?m.price:bars[m.index][above?4:3];
-    points.push({coord:[m.index,y],symbol:exit?'circle':'diamond',symbolSize:minor?9:14,
-      itemStyle:{color:m.color,borderColor:'#fff',borderWidth:1.5},
-      label:{show:!minor,formatter:()=>m.label,lineHeight:16,position:above?'top':'bottom',distance:6,
-        color:'#fff',fontSize:11,fontWeight:600,backgroundColor:m.color,borderRadius:4,padding:[5,7]}});
-    if(!minor)guides.push({xAxis:m.index,label:{show:false},lineStyle:{type:'dashed',width:1.5,color:m.color,opacity:0.65}});
+    const text=m.kind==='start'?m.label.replace('\n',' · '):exit?m.label:'移损 '+m.price;
+    points.push({value:[m.index,0],symbol:exit?'circle':'diamond',symbolSize:minor?6:9,
+      symbolOffset:[0,-5],itemStyle:{color:m.color},label:badge(text,m.color)});
   });
   function locate(i){
     const chart=chartRef.current;
@@ -133,26 +132,30 @@ function Chart({bars,p,result,pick,dailyRef,reviewRange}) {
   }
   const option={
     animation:false,grid:[{top:60,left:12,right:76},{left:12,right:76,bottom:67}],legend:{top:0,type:'scroll'},
-    tooltip:{trigger:'axis',confine:true,extraCssText:'max-width:360px;white-space:normal;',axisPointer:{type:'cross'},formatter:items=>{
+    tooltip:{trigger:'axis',confine:true,position:(point,params,dom,rect,size)=>
+      [point[0]>size.viewSize[0]/2?8:size.viewSize[0]-size.contentSize[0]-8,8],
+      extraCssText:'max-width:360px;white-space:normal;',axisPointer:{type:'cross'},formatter:items=>{
       const b=bars[items[0]?.dataIndex];
       const reasons=markers.filter(m=>m.time===b?.[0]).flatMap(m=>[m.label.replace('\n','<br/>'),...m.details.filter(Boolean)]);
       return b?[b[0],'开 '+b[1]+' 收 '+b[2],'高 '+b[4]+' 低 '+b[3],'MA20 / 55 / 144',b.slice(5,8).join(' / '),'DIF '+b[8]+' DEA '+b[9],'MACD '+b[10]+' ATR14 '+b[11],'当根有效保护价 '+fmt(stops.get(b[0])),...reasons].join('<br/>'):'';
     }},
     dataZoom:watchZoom(times,range),
     xAxis:[0,1].map(gridIndex=>({gridIndex,type:'category',data:times,axisLabel:{show:gridIndex===1,formatter:t=>t.slice(5)}})),
-    yAxis:[{type:'value',scale:true,position:'right',boundaryGap:['10%','10%']},
-      {gridIndex:1,type:'value',scale:true,position:'right',splitNumber:2,name:'MACD(12,26,9)',nameTextStyle:{align:'right'}}],
+    yAxis:[{type:'value',scale:true,position:'right',boundaryGap:['23%','10%']},
+      {gridIndex:1,type:'value',scale:true,position:'right',splitNumber:2,name:'MACD(12,26,9)',nameTextStyle:{align:'right'}},
+      {gridIndex:0,type:'value',show:false,min:0,max:1,axisPointer:{show:false}}],
     series:[{name:'60 分钟',type:'candlestick',data:bars.map(b=>b.slice(1,5)),
       itemStyle:{color:colors.up,color0:colors.down,borderColor:colors.up,borderColor0:colors.down},
-      markPoint:{silent:true,symbolSize:38,data:points},
-      markLine:{silent:true,symbol:'none',data:p.price?[{yAxis:p.price,label:{position:'insideEndTop',formatter:'开仓 '+p.price},lineStyle:{color:colors.brand}},...guides]:[]}},
+      markLine:{silent:true,symbol:'none',label:{show:false},data:p.price?[{yAxis:p.price,lineStyle:{color:colors.brand}}]:[]}},
       ...[20,55,144].map((n,i)=>({name:'MA'+n,type:'line',showSymbol:false,data:bars.map(b=>b[i+5]),
         lineStyle:{width:1.3},color:['#df9130',colors.brand,'#9975cf'][i]})),
       {name:'MACD',type:'bar',xAxisIndex:1,yAxisIndex:1,data:bars.map(b=>b[10]),
         itemStyle:{color:({value})=>value>=0?colors.up:colors.down}},
       ...['DIF','DEA'].map((name,i)=>({name,type:'line',xAxisIndex:1,yAxisIndex:1,showSymbol:false,
         data:bars.map(b=>b[8+i]),lineStyle:{width:1.5},color:i?'#df9130':colors.brand})),
-      {name:'有效保护价',type:'line',step:'end',symbolSize:4,color:'#099c88',data:times.map(t=>stops.get(t)??null)}]
+      {name:'有效保护价',type:'line',step:'end',showSymbol:false,color:'#099c88',data:times.map(t=>stops.get(t)??null)},
+      {type:'scatter',yAxisIndex:2,silent:true,tooltip:{show:false},labelLayout:{moveOverlap:'shiftX'},
+        itemStyle:{opacity:1},data:points}]
   };
   const latest=React.useRef();
   latest.current=pick;
@@ -171,8 +174,12 @@ function Chart({bars,p,result,pick,dailyRef,reviewRange}) {
     });
   },[dailyRef]);
   return <>
-    {(reviewRange||markers.length>0)&&<Space wrap size={6} style={{marginBottom:8}}>
-      <Typography.Text type="secondary">点击定位</Typography.Text>
+    <ThemedChart option={option} atr={{period:14,values:bars.map(b=>b[11])}} height="clamp(510px,66vh,820px)" onChartReady={ready}/>
+    {(reviewRange||markers.length>0||index>=0)&&<Space wrap size={6} style={{marginBlock:8}}>
+      <Typography.Text type="secondary">交易过程 · 点击可定位</Typography.Text>
+      {index>=0&&<Button size="small" onClick={()=>locate(index)} style={{borderLeft:'4px solid '+colors.brand}}>
+        {p.entry_time.slice(5)} · {entryLabel} {p.price}
+      </Button>}
       {reviewRange&&<>
         <Button size="small" onClick={()=>{
           const chart=chartRef.current;
@@ -186,12 +193,11 @@ function Chart({bars,p,result,pick,dailyRef,reviewRange}) {
           dailyRef.current?.observe(times[index],true);
         }}>回到开仓</Button>
       </>}
-      {markers.filter(m=>m.kind!=='move').map(m=><Button size="small" key={m.kind}
-        onClick={()=>locate(m.index)} style={{color:isDark?undefined:m.color,borderLeft:'4px solid '+m.color}}>
+      {markers.map(m=><Button size="small" key={m.kind+':'+m.index}
+        onClick={()=>locate(m.index)} style={{height:'auto',whiteSpace:'normal',textAlign:'left',color:isDark?undefined:m.color,borderLeft:'4px solid '+m.color}}>
         {(m.kind==='exit'?result.exit.time:m.time).slice(5)} · {m.label.replace('\n',' · ')}
       </Button>)}
     </Space>}
-    <ThemedChart option={option} atr={{period:14,values:bars.map(b=>b[11])}} height="clamp(510px,66vh,820px)" onChartReady={ready}/>
     {markers.length>0&&<div>◆ 触发价用于启动跟踪，绿色阶梯线表示当根有效保护价。移损收盘确认，下根生效。● 表示实际离场时段。</div>}
   </>;
 }
@@ -277,7 +283,6 @@ function Tracker({config,record,save,practice,book,saving,setSaving,remember}){
   const trackingId=React.useRef(null);
   const [p,setP]=useState(record||config);
   const [saved,setSaved]=useState(null);
-  const [revealed,setRevealed]=useState(false);
   const [pending,setPending]=useState(null);
 
   const [info,setInfo]=useState(null);
@@ -370,11 +375,11 @@ function Tracker({config,record,save,practice,book,saving,setSaving,remember}){
       setSaving(true);setP(opening.current);return;
     }
     const request=retry||{...p,side:s,request_id:randomId()};
-    setSaving(true);setRevealed(false);
+    setSaving(true);
     try{
       const {data:row}=await api.post('/api/practice/'+book.id+'/trades',request,{timeout:90000});
       remember({...p,side:s,id:request.request_id},row.outcome,info,book);
-      setP({...p,side:s});setSaved(row);setPending(null);
+      setP({...p,side:s});setSaved(row);setData(row.outcome);setPending(null);
     }catch(e){
       if(!e.response||e.response.status>=500)setPending(request);
       setReplayError(practiceError(e));
@@ -382,7 +387,7 @@ function Tracker({config,record,save,practice,book,saving,setSaving,remember}){
   }
   function change(values){
     if(saving||pending)return;
-    setSaved(null);setRevealed(false);
+    setSaved(null);
     setReplayError('');setData(null);
     setP(old=>({...old,...values,side:null}));
   }
@@ -429,8 +434,8 @@ function Tracker({config,record,save,practice,book,saving,setSaving,remember}){
               <Button block type="primary" style={valid?{background:s===1?'#cf4149':'#08856b'}:{}} disabled={!valid} onClick={()=>enter(s)}>{s===1?'开多':'开空'}</Button>
             </Col>)}</Row>
             {practice?<>{saved?<><Alert type="success" showIcon message={'已存入「'+book.name+'」'} description={'初始止损 '+saved.outcome.initial+' · 保本触发 '+saved.outcome.guard+' · 结构启动 '+saved.outcome.trail+'。点选其他 K 线继续练习。'}/>
-              <Button block onClick={()=>{setRevealed(!revealed);setData(revealed?null:saved.outcome)}}>{revealed?'隐藏本笔结果':'查看本笔结果'}</Button>
-              {data&&<Result data={data} p={p}/>}</>:<Typography.Text type="secondary">{saving?'正在回放并保存…':!book?'请先选择练习记录或输入名称保存。':'点击开多或开空，自动保存本次模拟交易。结果默认隐藏。'}</Typography.Text>}</>:
+              <Button block onClick={()=>setData(data?null:saved.outcome)}>{data?'隐藏本笔结果':'查看本笔结果'}</Button>
+              {data&&<Result data={data} p={p}/>}</>:<Typography.Text type="secondary">{saving?'正在回放并保存…':!book?'请先选择练习记录或输入名称保存。':'点击开多或开空，自动保存并显示本次模拟交易。'}</Typography.Text>}</>:
               data?<><Result data={data} p={p}/><Button block onClick={()=>save({...p,id:p.id||trackingId.current||randomId()})}>{p.id?'更新跟踪记录':'保存到跟踪列表'}</Button></>:
               <Typography.Text type="secondary">{side&&replaying?'正在逐根回放…':'选择方向后，回放至最新行情。仅模拟，不发送委托。'}</Typography.Text>}
           </Space>

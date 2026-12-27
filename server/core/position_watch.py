@@ -82,6 +82,24 @@ def trading_hour_start(time, symbol):
                  if any(a <= time < b for a, b in sections)), None)
 
 
+def daily_prefix(symbol, provider, before, local_only=True):
+    """Completed contract days strictly before the first selectable trading day."""
+    cutoff = pd.Timestamp(before).normalize()
+    start = str((cutoff-pd.Timedelta(days=400)).date())
+    if local_only:
+        daily = MarketCache().latest_candles(provider, symbol, start, 'daily')
+    else:
+        daily = fetch_data(symbol, period='daily', data_provider=provider, data_source='main',
+                           start_date=start, end_date=str(cutoff.date()), cache_contract=True)
+    if daily is None or daily.empty:
+        return []
+    daily = daily.copy()
+    daily.index = beijing_index(daily.index).normalize()
+    past = daily.loc[daily.index < cutoff].sort_index().tail(200)
+    return [[t.strftime('%Y-%m-%d'), *values] for t, values in
+            zip(past.index, past[['Open','Close','Low','High']].values.tolist())]
+
+
 def watch_chart(symbol, provider, local_only=False, *, saved_until=None, entry_time=None):
     now = pd.Timestamp(saved_until) if saved_until else pd.Timestamp.now(tz='Asia/Shanghai').tz_localize(None)
     # Rolling feeds may have fewer than 240 days. Only require recent coverage;
@@ -139,6 +157,7 @@ def watch_chart(symbol, provider, local_only=False, *, saved_until=None, entry_t
     daytime = bars.index[(bars.index.hour >= 9) & (bars.index.hour < 16)]
     days = trading_days(bars.index, daytime)
     return dict(cached=cached, updated=updated.strftime('%Y-%m-%d %H:%M'),
+                symbol=symbol, provider=provider, daily_prefix=daily_prefix(symbol, provider, days[145]),
                 trading_dates=days.strftime('%Y-%m-%d').tolist(),
                 hour_ends=bars.bar_end.dt.strftime('%Y-%m-%d %H:%M').tolist(),
                 warmup=bars[['Open','Close','Low','High']].iloc[:145].values.tolist(),

@@ -1,4 +1,5 @@
-import React,{forwardRef,useImperativeHandle,useState} from 'react';
+import React,{forwardRef,useEffect,useImperativeHandle,useState} from 'react';
+import api from '../utils/api';
 import {Card,Tag,Typography} from 'antd';
 import ThemedChart from '../components/ThemedChart';
 import {useTheme} from '../context/ThemeContext';
@@ -15,9 +16,24 @@ export default forwardRef(function WatchDaily({info,entry,initialTime},ref){
   useImperativeHandle(ref,()=>({observe(time,atOpen=false){
     setCursor(old=>old.time===time&&old.atOpen===atOpen?old:{time,atOpen});
   }}),[]);
-  const daily=watchDaily(info,cursor.time,cursor.atOpen);
+  const {symbol,provider}=info;
+  const before=info.trading_dates?.[info.warmup?.length];
+  const key=[symbol,provider,before].join(':');
+  const [extra,setExtra]=useState(null);
+  const missing=!!(symbol&&provider&&before&&!info.daily_prefix?.length);
+  useEffect(()=>{
+    if(!missing)return;
+    const controller=new AbortController();
+    api.get('/api/strategy/position-daily',{params:{symbol,provider,before},signal:controller.signal,timeout:90000})
+      .then(({data})=>{if(!controller.signal.aborted)setExtra({key,rows:data})})
+      .catch(()=>{if(!controller.signal.aborted)setExtra({key,failed:true})});
+    return ()=>controller.abort();
+  },[missing,key,symbol,provider,before]);
+  const supplement=missing&&extra?.key===key?extra:null;
+  const daily=watchDaily(supplement?.rows?{...info,daily_prefix:supplement.rows}:info,cursor.time,cursor.atOpen);
   if(!daily)return <Card size="small">当前时段暂缺日线数据</Card>;
   const {dates,candles,ma,dif,dea,hist,asOf}=daily;
+  const averages=[20,55,144].map((n,i)=>({n,data:ma(n),color:['#df9130',colors.brand,'#9975cf'][i]}));
   const line=(name,data,color,axis=0)=>({name,type:'line',data,showSymbol:false,
     xAxisIndex:axis,yAxisIndex:axis,color,lineStyle:{width:1.3}});
   const opt={
@@ -38,16 +54,22 @@ export default forwardRef(function WatchDaily({info,entry,initialTime},ref){
     series:[
       {type:'candlestick',name:'日线',data:candles,itemStyle:{color:colors.up,color0:colors.down,
         borderColor:colors.up,borderColor0:colors.down}},
-      ...[20,55,144].map((n,i)=>line('MA'+n,ma(n),['#df9130',colors.brand,'#9975cf'][i])),
+      ...averages.map(({n,data,color})=>({...line('MA'+n,data,color),showSymbol:dates.length===n,symbolSize:5})),
       {type:'bar',name:'MACD',data:hist,xAxisIndex:1,yAxisIndex:1,
         itemStyle:{color:p=>p.value>=0?colors.up:colors.down}},
       line('DIF',dif,colors.brand,1),line('DEA',dea,'#df9130',1)
     ]
   };
   return <Card size="small" style={{marginBottom:12}} title={'日线 · '+dates.at(-1)} extra={<Tag>只读</Tag>}>
+    <div style={{display:'flex',flexWrap:'wrap',gap:'4px 14px',fontSize:12}}>
+      {averages.map(({n,data,color})=><span key={n} style={{color,fontWeight:600}}>
+        MA{n} {data.at(-1)?.toFixed(2)??'还差 '+(n-dates.length)+' 个交易日'}
+      </span>)}
+    </div>
     <ThemedChart option={opt} height={315}/>
     <Typography.Text type="secondary" style={{fontSize:12}}>
       截至 {asOf} {cursor.atOpen?'开盘':'收盘'} · 夜盘归入下一交易日
+      {missing&&!supplement?' · 正在补充历史日线…':supplement?.failed?' · 日线补充失败，暂用小时线合成':''}
     </Typography.Text>
   </Card>;
 });

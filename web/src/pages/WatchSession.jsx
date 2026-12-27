@@ -44,17 +44,15 @@ export default function WatchSession({rows,book,tracked,track,onSaved,Review}){
   const [saving,setSaving]=useState(null);
   const [page,setPage]=useState(1);
   const [error,setError]=useState('');
-  const [visible,setVisible]=useState(new Set());
   const latest=useRef(null);
   const requests=useRef(new Map());
-  const hidden=r=>r.practice&&!visible.has(r.key);
   useEffect(()=>{
     if(latest.current!==rows[0]?.key)setPage(1);
     latest.current=rows[0]?.key;
   },[rows]);
   return <Card size="small" style={{marginTop:16}} title={'本次交易 · '+rows.length+' 笔'}
     extra={<Typography.Text type="secondary">最近开仓在前</Typography.Text>}>
-    <Typography.Paragraph type="secondary">切换合约和模式会保留本页记录。刷新或离开页面前，请保存需要长期保留的交易。练习单点击回看后显示结果。</Typography.Paragraph>
+    <Typography.Paragraph type="secondary">切换合约和模式会保留本页记录。刷新或离开页面前，请保存需要长期保留的交易。</Typography.Paragraph>
     {error&&<Alert type="error" message={error}/>}
     <Table size="small" rowKey="key" dataSource={rows} scroll={{x:1160}}
       pagination={{current:page,pageSize:10,showSizeChanger:false,hideOnSinglePage:true,onChange:setPage}}
@@ -64,14 +62,14 @@ export default function WatchSession({rows,book,tracked,track,onSaved,Review}){
         {title:'方向',render:(_,r)=><Tag color={r.entry.side===1?'red':'green'}>{r.entry.side===1?'多':'空'} {r.entry.lots} 手</Tag>},
         {title:'开仓时间',render:(_,r)=>r.entry.entry_time},
         {title:'开仓价',render:(_,r)=>r.entry.price},
-        {title:'平仓时间',render:(_,r)=>hidden(r)?'已隐藏':r.outcome.exit?.time??'持仓中'},
-        {title:'平仓 / 最新',render:(_,r)=>hidden(r)?'—':r.outcome.exit?.price??r.outcome.last},
-        {title:'盈亏（元）',render:(_,r)=>hidden(r)?'—':<Typography.Text style={{color:r.pnl>0?'#cf4149':r.pnl<0?'#08856b':undefined}}>{r.pnl.toFixed(2)}{!r.outcome.exit&&' 浮'}</Typography.Text>},
+        {title:'平仓时间',render:(_,r)=>r.outcome.exit?.time??'持仓中'},
+        {title:'平仓 / 最新',render:(_,r)=>r.outcome.exit?.price??r.outcome.last},
+        {title:'盈亏（元）',render:(_,r)=><Typography.Text style={{color:r.pnl>0?'#cf4149':r.pnl<0?'#08856b':undefined}}>{r.pnl.toFixed(2)}{!r.outcome.exit&&' 浮'}</Typography.Text>},
         {title:'练习记录',width:145,ellipsis:true,render:(_,r)=>r.books.join('、')||'未保存'},
         {title:'操作',fixed:'right',width:280,render:(_,r)=>{
           const exists=tracked.some(t=>t.id===r.entry.id);
           return <Space size={4}>
-            <Button size="small" type="primary" ghost onClick={()=>{setVisible(old=>new Set(old).add(r.key));setReview(r)}}>回看 K 线</Button>
+            <Button size="small" type="primary" ghost onClick={()=>setReview(r)}>回看 K 线</Button>
             <Button size="small" onClick={()=>setSaving(r)}>{r.books.length?'另存练习':'保存练习'}</Button>
             <Button size="small" disabled={exists} onClick={()=>{
               try{track(r.entry);setError('')}catch{setError('本机保存失败，请检查浏览器存储空间。')}

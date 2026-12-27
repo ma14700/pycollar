@@ -31,7 +31,7 @@ from core.market_cache import MarketCache, ResourceValue
 from core.candle_compare import compare_market_candles
 from core.cross_probability import market_cross_probability
 from core.year_cross import year_cross
-from core.position_watch import watch_position, watch_chart
+from core.position_watch import watch_position, watch_chart, daily_prefix
 from core.trend_scan import scan_index
 from core.simulated_market import load_replay_market, load_replay_daily
 from core.simulation_history import save_snapshot, SnapshotConflict, simulation_page, summarize as simulation_summary
@@ -644,6 +644,18 @@ class DualTfCrossBacktestRequest(BaseModel):
     max_entries_per_day: int = Field(default=2, ge=1, le=20)
     daily_loss_limit_pct: float = Field(default=3.0, ge=0.0, le=50.0, allow_inf_nan=False)
     avoid_tail_minutes: bool = True
+
+
+@app.get('/api/strategy/position-daily')
+def position_daily(symbol: str = Query(pattern=r'^[A-Z]{1,6}\d{2}(0[1-9]|1[0-2])$'),
+                   provider: Literal['tqsdk','gm','tdx'] = 'tqsdk',
+                   before: str = Query(pattern=r'^\d{4}-\d{2}-\d{2}$')):
+    try:
+        return daily_prefix(symbol, provider, before, local_only=False)
+    except ValueError as error:
+        raise HTTPException(400, detail=str(error)) from None
+    except Exception:
+        raise internal_error('历史日线补充失败')
 
 
 @app.get('/api/strategy/position-chart')
