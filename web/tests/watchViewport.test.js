@@ -5,6 +5,16 @@ import {initialWindow, readWindow, refreshedWindow, watchZoom, watchKeyStep, ste
 
 const times=Array.from({length:170},(_,i)=>new Date(Date.UTC(2026,8,1,i)).toISOString());
 
+test('holding mode follows newest bars with an old entry until the user scrolls away',()=>{
+  const first=times.slice(0,160);
+  const range=initialWindow(first,times[20],true);
+  assert.deepEqual(range,[times[104],times[159]]);
+  assert.deepEqual(refreshedWindow(times,range,first.at(-1),times[20],true),[times[114],times[169]]);
+  const past=[times[10],times[65]];
+  assert.deepEqual(refreshedWindow(times,past,first.at(-1),times[20],true),past);
+  assert.deepEqual(initialWindow(times,null,true),[times[114],times[169]]);
+});
+
 test('saved trade overview includes entry and intrabar exit, or the last saved bar',()=>{
   assert.deepEqual(tradeWindow(times,times[15],times[99].replace(':00:00',':30:00')),[times[7],times[102]]);
   assert.deepEqual(tradeWindow(times,times[3]),[times[0],times.at(-1)]);

@@ -100,7 +100,7 @@ def daily_prefix(symbol, provider, before, local_only=True):
             zip(past.index, past[['Open','Close','Low','High']].values.tolist())]
 
 
-def watch_chart(symbol, provider, local_only=False, *, saved_until=None, entry_time=None):
+def watch_chart(symbol, provider, local_only=False, *, saved_until=None, entry_time=None, live=False):
     now = pd.Timestamp(saved_until) if saved_until else pd.Timestamp.now(tz='Asia/Shanghai').tz_localize(None)
     # Rolling feeds may have fewer than 240 days. Only require recent coverage;
     # validate actual indicator warmup separately below.
@@ -114,11 +114,11 @@ def watch_chart(symbol, provider, local_only=False, *, saved_until=None, entry_t
         if saved_until:
             raise ValueError('本地行情缺少开仓时段，请先刷新原合约行情')
         return None
-    if saved_until:
+    if saved_until or live:
         raw = raw.copy()
         raw.index = beijing_index(raw.index)
         raw = raw.loc[raw.index+pd.Timedelta(minutes=5) <= now].sort_index()
-        if raw.empty or raw.index[-1]+pd.Timedelta(minutes=5) < now:
+        if saved_until and (raw.empty or raw.index[-1]+pd.Timedelta(minutes=5) < now):
             raise ValueError('本地行情未覆盖保存时刻，请先刷新原合约行情')
     try:
         bars = watch_hours(raw, symbol, provider, now)
@@ -127,7 +127,7 @@ def watch_chart(symbol, provider, local_only=False, *, saved_until=None, entry_t
             return None
         raise
     confirmed = bars.bar_end.iloc[-1] if len(bars) else None
-    if saved_until and confirmed is not None and confirmed < now:
+    if (saved_until or live) and confirmed is not None and confirmed < now:
         # A saved five-minute stop can fall inside an unfinished hour. Draw only
         # its observed portion and never attach that fill to the preceding hour.
         last = raw.index[-1]
@@ -137,7 +137,7 @@ def watch_chart(symbol, provider, local_only=False, *, saved_until=None, entry_t
                 raise ValueError('未完成小时线缺少起始行情，无法回看')
             tail = raw.loc[opening:]
             bars.loc[opening, ['Open','Close','Low','High','bar_end']] = [
-                tail.Open.iloc[0], tail.Close.iloc[-1], tail.Low.min(), tail.High.max(), now]
+                tail.Open.iloc[0], tail.Close.iloc[-1], tail.Low.min(), tail.High.max(), last+pd.Timedelta(minutes=5)]
     if len(bars) <= 145:
         if local_only and not saved_until:
             return None

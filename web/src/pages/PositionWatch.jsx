@@ -49,7 +49,7 @@ function Editor({value, save, cancel}) {
       .then(r=>setContracts(r.data.contracts.map(c=>({value:c.value,label:c.label})))).catch(()=>{});
     return ()=>controller.abort();
   },[product,provider]);
-  return <Modal open title={value.id?'编辑持仓':'添加持仓'} onCancel={cancel} onOk={()=>form.submit()} okText="保存并跟踪" cancelText="取消">
+  return <Modal open title={value.id==='manual'?'添加持仓':'编辑持仓'} onCancel={cancel} onOk={()=>form.submit()} okText="保存并跟踪" cancelText="取消">
     <Form form={form} layout="vertical" initialValues={value.id?{...value,entry_time:value.entry_time?dayjs(value.entry_time):undefined}:defaults}
       onFinish={v=>save({...v,id:value.id||String(Date.now()),entry_time:v.entry_time.format(format),
         symbol:v.product.slice(0,-1)+v.month,reentered:canReenter(v.strategy)&&!!v.reentered})}>
@@ -79,14 +79,14 @@ function Editor({value, save, cancel}) {
   </Modal>;
 }
 
-function Chart({bars,p,result,pick,dailyRef,reviewRange}) {
+function Chart({bars,p,result,pick,dailyRef,reviewRange,live=false}) {
   const {isDark}=useTheme();
   const colors=getChartPalette(isDark);
   const times=React.useMemo(()=>bars.map(b=>b[0]),[bars]);
   const viewport=React.useRef(null);
-  if(!viewport.current)viewport.current=reviewRange||initialWindow(times,p.entry_time);
+  if(!viewport.current)viewport.current=reviewRange||initialWindow(times,p.entry_time,live);
   const previousEnd=React.useRef(times.at(-1));
-  const range=refreshedWindow(times,viewport.current,previousEnd.current,p.entry_time);
+  const range=refreshedWindow(times,viewport.current,previousEnd.current,p.entry_time,live);
   useEffect(()=>{
     previousEnd.current=times.at(-1);
     if(range!==viewport.current){
@@ -174,6 +174,13 @@ function Chart({bars,p,result,pick,dailyRef,reviewRange}) {
     });
   },[dailyRef]);
   return <>
+    {live&&<Button size="small" style={{marginBottom:6}} onClick={()=>{
+      const chart=chartRef.current;
+      if(!chart||chart.isDisposed())return;
+      const {startValue,endValue}=watchZoom(times,viewport.current)[0];
+      chart.dispatchAction({type:'dataZoom',dataZoomIndex:0,startValue:Math.max(0,times.length-1-endValue+startValue),endValue:times.length-1});
+      dailyRef.current?.observe(times.at(-1));
+    }}>回到最新 K 线</Button>}
     <ThemedChart option={option} atr={{period:14,values:bars.map(b=>b[11])}} height="clamp(510px,66vh,820px)" onChartReady={ready}/>
     {(reviewRange||markers.length>0||index>=0)&&<Space wrap size={6} style={{marginBlock:8}}>
       <Typography.Text type="secondary">交易过程 · 点击可定位</Typography.Text>
@@ -277,7 +284,7 @@ function Result({data,p}){
   </>;
 }
 
-function Tracker({config,record,save,practice,book,saving,setSaving,remember}){
+function Tracker({config,record,save,practice,book,saving,setSaving,remember,live,addPosition}){
   const opening=React.useRef(null);
   useEffect(()=>()=>{if(opening.current)setSaving(false)},[setSaving]);
   const trackingId=React.useRef(null);
@@ -305,7 +312,7 @@ function Tracker({config,record,save,practice,book,saving,setSaving,remember}){
     const {signal}=controller;
     async function chart(local_only){
       const {data}=await api.get('/api/strategy/position-chart',{
-        signal,timeout:90000,params:{symbol,provider:config.provider,local_only}
+        signal,timeout:90000,params:{symbol,provider:config.provider,local_only,live}
       });
       if(data&&!signal.aborted)setInfo({...data,local_only});
       return data;
@@ -330,7 +337,7 @@ function Tracker({config,record,save,practice,book,saving,setSaving,remember}){
     }
     load();
     return ()=>{controller.abort();clearTimeout(timer)};
-  },[symbol,config.provider,refresh,auto]);
+  },[symbol,config.provider,refresh,auto,live]);
 
   useEffect(()=>{
     if(practice)return;
@@ -368,6 +375,14 @@ function Tracker({config,record,save,practice,book,saving,setSaving,remember}){
   },[order,info,practice,remember,setSaving]);
   async function enter(s,retry){
     if(saving)return;
+    if(live){
+      try{
+        save({...p,side:s,id:randomId()});
+      }catch{
+        setReplayError('持仓未保存，请检查浏览器本地存储空间。');
+      }
+      return;
+    }
     setData(null);setReplayError('');
     if(!practice){
       trackingId.current=randomId();
@@ -394,6 +409,11 @@ function Tracker({config,record,save,practice,book,saving,setSaving,remember}){
   function pick(i){
     const b=bars[i];
     if(b&&!saving&&!pending){
+      if(live){
+        dailyRef.current?.observe(b[0]);
+        change({entry_time:b[0],price:b[1],id:undefined,reentered:false,...(side?{lots:1}:{})});
+        return;
+      }
       dailyRef.current?.observe(b[0],true);
       change({entry_time:b[0],price:b[1],id:undefined,reentered:false});
     }
@@ -402,6 +422,7 @@ function Tracker({config,record,save,practice,book,saving,setSaving,remember}){
   return <>
     <Space wrap style={{marginBottom:10}}>
       <Tag color="blue">{symbol} · 60 分钟</Tag>
+      {live&&info?.updated>info?.confirmed&&<Tag color="gold">最新小时线未收盘</Tag>}
       <Button size="small" icon={<ReloadOutlined/>} loading={busy} onClick={()=>{manual.current=true;setRefresh(n=>n+1)}}>刷新</Button>
       <Switch size="small" checked={auto} onChange={setAuto}/>每分钟刷新
       <Typography.Text type="secondary">{info&&'小时线确认至 '+info.confirmed} {info?.updated&&' · 5分钟截至 '+info.updated}</Typography.Text>
@@ -414,15 +435,27 @@ function Tracker({config,record,save,practice,book,saving,setSaving,remember}){
     {info&&!info.cached&&info.current===false&&<Tag color="gold">最新时段未确认，休市或行情延迟时请核对截止时间</Tag>}
     <Row gutter={[14,14]}>
       <Col xs={24} lg={16}>
-        <Card size="small" title="点击 K 线选择开仓位置" extra={<Tag>北京时间</Tag>}>
-          {bars?<Chart bars={bars} p={p} result={data} pick={pick} dailyRef={dailyRef}/>:<Empty style={{margin:'140px auto'}} description={busy?'正在加载合约 K 线…':'暂无图形'}/>}
-          <Typography.Text type="secondary"><kbd>←</kbd> 后退一根，<kbd>→</kbd> 前进一根，按住连续移动。滚轮缩放，拖动浏览。按所选 K 线开盘成交，ATR 取上一根收盘值。绿色阶梯线为当根有效保护价。</Typography.Text>
+        <Card size="small" title={live?'点击 K 线新增持仓':'点击 K 线选择开仓位置'} extra={<Tag>北京时间</Tag>}>
+          {bars?<Chart bars={bars} p={p} result={data} pick={pick} dailyRef={dailyRef} live={live}/>:<Empty style={{margin:'140px auto'}} description={busy?'正在加载合约 K 线…':'暂无图形'}/>}
+          <Typography.Text type="secondary"><kbd>←</kbd> 后退一根，<kbd>→</kbd> 前进一根，按住连续移动。滚轮缩放，拖动浏览。{live?'点图后在右侧核对成交价和时间，选择方向保存。':'按所选 K 线开盘成交，ATR 取上一根收盘值。'}绿色阶梯线为当根有效保护价。</Typography.Text>
         </Card>
       </Col>
       <Col xs={24} lg={8}>
-        {bars&&<WatchDaily ref={dailyRef} info={info} entry={p.entry_time}/>}
-        <Card size="small" title={p.entry_time||'请在左图选择 K 线'} extra={side?<Tag color={side===1?'red':'green'}>{side===1?'多单':'空单'}</Tag>:null}>
+        {bars&&<WatchDaily ref={dailyRef} info={info} entry={live?undefined:p.entry_time} initialTime={live?bars.at(-1)[0]:undefined}/>}
+        <Card size="small" title={live&&!side&&p.entry_time?'新增持仓 · '+symbol:p.entry_time||'请在左图选择 K 线'} extra={side?<Tag color={side===1?'red':'green'}>{side===1?'多单':'空单'}</Tag>:null}>
           <Space direction="vertical" style={{width:'100%'}} size={12}>
+            {live&&record&&side?<><b>{title(p)} · 开仓价 {p.price}</b>
+              {data?<Result data={data} p={p}/>:replaying?'正在计算保护价…':'等待持仓行情'}
+            </>:live&&!p.entry_time?<><Typography.Text>点击左侧 K 线，自动带入时间和开盘价。</Typography.Text>
+              <Button onClick={()=>addPosition()}>手动录入</Button></>:<>
+            {live&&<Space wrap>
+              <DatePicker aria-label="成交时间" value={dayjs(p.entry_time)} allowClear={false}
+                showTime={{format:'HH:mm'}} format={format} onChange={v=>change({entry_time:v.format(format)})}/>
+              <Button onClick={()=>{
+                setReplayError('');setData(null);setP(record||config);
+                dailyRef.current?.observe(bars.at(-1)[0]);
+              }}>取消新增</Button>
+            </Space>}
             <Select disabled={saving||!!pending} style={{width:'100%'}} value={p.strategy} onChange={strategy=>{if(practice)return change({strategy,reentered:false});setData(null);setP({...p,strategy,reentered:false})}}
               options={watchStrategies}/>
             <Row gutter={8}>
@@ -431,13 +464,14 @@ function Tracker({config,record,save,practice,book,saving,setSaving,remember}){
             </Row>
             {canReenter(p.strategy)&&<Space><Switch size="small" checked={p.reentered} onChange={reentered=>change({reentered})}/>本笔为 MA144 重入单</Space>}
             <Row gutter={8}>{[1,-1].map(s=><Col span={12} key={s}>
-              <Button block type="primary" style={valid?{background:s===1?'#cf4149':'#08856b'}:{}} disabled={!valid} onClick={()=>enter(s)}>{s===1?'开多':'开空'}</Button>
+              <Button block type="primary" style={valid?{background:s===1?'#cf4149':'#08856b'}:{}} disabled={!valid} onClick={()=>enter(s)}>{live?(s===1?'保存多单':'保存空单'):(s===1?'开多':'开空')}</Button>
             </Col>)}</Row>
-            {practice?<>{saved?<><Alert type="success" showIcon message={'已存入「'+book.name+'」'} description={'初始止损 '+saved.outcome.initial+' · 保本触发 '+saved.outcome.guard+' · 结构启动 '+saved.outcome.trail+'。点选其他 K 线继续练习。'}/>
+            {live?<Typography.Text type="secondary">默认取所选 K 线的开盘价。保存为独立持仓，仅在本机跟踪，不发送委托。</Typography.Text>:practice?<>{saved?<><Alert type="success" showIcon message={'已存入「'+book.name+'」'} description={'初始止损 '+saved.outcome.initial+' · 保本触发 '+saved.outcome.guard+' · 结构启动 '+saved.outcome.trail+'。点选其他 K 线继续练习。'}/>
               <Button block onClick={()=>setData(data?null:saved.outcome)}>{data?'隐藏本笔结果':'查看本笔结果'}</Button>
               {data&&<Result data={data} p={p}/>}</>:<Typography.Text type="secondary">{saving?'正在回放并保存…':!book?'请先选择练习记录或输入名称保存。':'点击开多或开空，自动保存并显示本次模拟交易。'}</Typography.Text>}</>:
               data?<><Result data={data} p={p}/><Button block onClick={()=>save({...p,id:p.id||trackingId.current||randomId()})}>{p.id?'更新跟踪记录':'保存到跟踪列表'}</Button></>:
               <Typography.Text type="secondary">{side&&replaying?'正在逐根回放…':'选择方向后，回放至最新行情。仅模拟，不发送委托。'}</Typography.Text>}
+            </>}
           </Space>
         </Card>
       </Col>
@@ -464,7 +498,11 @@ export default function PositionWatch(){
     const row=sessionTrade(entry,result,snapshot,source);
     setSession(old=>addTrade(old,row));
   },[]);
-  const [practice,setPractice]=useState(false);
+  const [mode,setMode]=useState('replay');
+  const practice=mode==='practice';
+  const live=mode==='holding';
+  const lastHolding=React.useRef(null);
+  const replayConfig=React.useRef(null);
   const [book,setBook]=useState(null);
   const [saving,setSaving]=useState(false);
   const [list,setList]=useState(()=>{try{return JSON.parse(localStorage.getItem(storage))||[]}catch{return []}});
@@ -500,46 +538,64 @@ export default function PositionWatch(){
     localStorage.setItem(storage,JSON.stringify(items));
     setList(items);setEditing(null);
   }
+  function switchMode(next){
+    if(next==='holding'){
+      replayConfig.current={product,provider,months};
+      select(list.find(item=>item.id===lastHolding.current)||list[0]||null);
+    }else if(live){
+      lastHolding.current=record?.id;
+      const prev=replayConfig.current;
+      setProduct(prev.product);setProvider(prev.provider);setMonths(prev.months);
+      setRecord(null);
+    }else setRecord(null);
+    setMode(next);
+  }
   function select(item){
     setRecord(item);
     if(item){setProduct(item.product);setProvider(item.provider);setMonths(old=>({...old,[item.provider+':'+item.product]:item.month}))}
   }
   function save(p){
     update([p,...list.filter(x=>x.id!==p.id)]);
-    select(p);
+    if(live)select(p);
+    else lastHolding.current=p.id;
   }
   const config={...defaults,product,provider,month,symbol,side:null,tick:({JM0:0.5,P0:2})[product]??1};
+  function addPosition(values={}){
+    setEditing({...config,id:'manual',side:1,...values});
+  }
   return <>
     <Card size="small" style={{marginBottom:12}}>
       <Space wrap>
+        <Segmented disabled={saving} value={mode} onChange={switchMode} options={[
+          {label:'普通回放',value:'replay'},{label:'练习模式',value:'practice'},{label:'持仓模式',value:'holding'}
+        ]}/>
         <Select disabled={saving} aria-label="品种" showSearch optionFilterProp="label" style={{width:155}} value={product} onChange={v=>{setProduct(v);select(null)}}
           options={symbols.map(s=>({value:s.code,label:s.name}))}/>
         <AutoComplete disabled={saving} aria-label="合约月份" style={{width:205}} value={month} onChange={v=>{setMonths(old=>({...old,[monthKey]:v}));select(null)}}
           placeholder={loadingMonths?'正在加载月份…':'选择合约或输入年月'} options={contracts} allowClear
           filterOption={(v,o)=>v.length===4||o.value.includes(v)}/>
         <Select disabled={saving} options={providers} value={provider} onChange={v=>{setProvider(v);select(null)}}/>
-        <Switch aria-label="练习模式" disabled={saving} checked={practice} onChange={v=>{select(null);setPractice(v)}}/>练习模式
-        {!practice&&<>
+        {live&&<>
         <Select disabled={saving} style={{width:285}} allowClear placeholder="已保存的持仓" value={record?.id}
           options={list.map(p=>({value:p.id,label:title(p)}))} onChange={v=>select(list.find(p=>p.id===v)||null)}/>
         {record&&<>
           <Button disabled={saving} onClick={()=>setEditing(record)}>编辑记录</Button>
           <Popconfirm disabled={saving} title="移除本地记录？" onConfirm={()=>{update(list.filter(p=>p.id!==record.id));select(null)}}><Button disabled={saving} danger>移除</Button></Popconfirm>
         </>}
-        <Button disabled={saving} type="text" onClick={()=>setEditing({ ...config,id:'manual',side:1 })}>手动录入</Button>
+        <Button disabled={saving} onClick={()=>addPosition()}>手动录入</Button>
         </>}
       </Space>
     </Card>
     {practice&&<PracticeBook book={book} select={setBook} disabled={saving} Review={PracticeReview} revision={revision}/>}
     {monthError&&<Alert type="warning" message="合约列表暂不可用，可以直接输入四位年月。"/>}
-    {/^\d{2}(0[1-9]|1[0-2])$/.test(month)?<Tracker key={JSON.stringify([provider,symbol,record,practice,practice&&book?.id])} config={config} record={record} save={save} practice={practice} book={book} saving={saving} setSaving={setSaving} remember={remember}/>:
+    {/^\d{2}(0[1-9]|1[0-2])$/.test(month)?<Tracker key={JSON.stringify([provider,symbol,record,mode,practice&&book?.id])} live={live} addPosition={addPosition} config={config} record={record} save={save} practice={practice} book={book} saving={saving} setSaving={setSaving} remember={remember}/>:
       <Alert type="info" message="请选择具体合约或输入四位年月，如 2705"/>}
-    <Typography.Paragraph type="secondary" style={{marginTop:12}}>请核对合约和最小变动价位。按已完成 5 分钟线检查触价，时间标为该线起点。仅供回放，未计费用和滑点。{practice?'练习记录保存在项目数据库，同名可跨合约续记。':'普通跟踪记录只存本机浏览器。'}</Typography.Paragraph>
-    <WatchSession rows={session} book={book} tracked={list} track={entry=>update([entry,...list])} Review={PracticeReview}
+    <Typography.Paragraph type="secondary" style={{marginTop:12}}>请核对合约和最小变动价位。按已完成 5 分钟线检查触价，时间标为该线起点。仅供回放，未计费用和滑点。{practice?'练习记录保存在项目数据库，同名可跨合约续记。':'持仓记录只存本机浏览器，请在持仓模式查看。'}</Typography.Paragraph>
+    {!live&&<WatchSession rows={session} book={book} tracked={list} track={save} Review={PracticeReview}
       onSaved={(key,name)=>{
         setSession(old=>old.map(r=>r.key===key?{...r,books:[...r.books,name]}:r));
         setRevision(n=>n+1);
-      }}/>
+      }}/> }
     {editing&&<Editor value={editing} cancel={()=>setEditing(null)} save={v=>save({...v,id:v.id==='manual'?String(Date.now()):v.id})}/>}
   </>;
 }

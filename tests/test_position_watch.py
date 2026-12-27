@@ -61,6 +61,19 @@ class PositionWatchTest(unittest.TestCase):
             self.assertEqual(chart['hour_ends'][-1],'2026-03-06 09:10')
             vendor.assert_not_called()
 
+    def test_live_chart_includes_partial_hour_without_confirming_it(self):
+        raw=self.raw.loc[:'2026-03-06 09:05'].assign(Volume=1., OpenInterest=2.)
+        raw.loc['2026-03-06 09:05','Close']=100.5
+        with (TemporaryDirectory() as folder,
+              patch('server.core.market_cache.CACHE_DB_PATH', Path(folder)/'test.db'),
+              patch('server.core.position_watch.load_minutes', return_value=(raw,True))):
+            history=watch_chart('JM2605','tqsdk',True)
+            live=watch_chart('JM2605','tqsdk',True,live=True)
+            self.assertEqual(live['confirmed'],history['confirmed'])
+            self.assertEqual(live['bars'][:-1],history['bars'])
+            self.assertEqual(live['bars'][-1][:3],['2026-03-06 09:00',100.,100.5])
+            self.assertEqual(live['hour_ends'][-1],'2026-03-06 09:10')
+
     def test_saved_chart_intrabar_entry_and_exclusive_end(self):
         raw = self.raw.assign(Volume=1., OpenInterest=2.)
         raw.index = raw.index.tz_localize('Asia/Shanghai').tz_convert('UTC')

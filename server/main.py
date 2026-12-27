@@ -661,13 +661,13 @@ def position_daily(symbol: str = Query(pattern=r'^[A-Z]{1,6}\d{2}(0[1-9]|1[0-2])
 @app.get('/api/strategy/position-chart')
 def position_chart(symbol: str = Query(pattern=r'^[A-Z]{1,6}\d{2}(0[1-9]|1[0-2])$'),
                    provider: Literal['tqsdk','gm','tdx'] = 'tqsdk', local_only: bool = False,
-                   entry_time: str | None = None, saved_until: str | None = None):
+                   entry_time: str | None = None, saved_until: str | None = None, live: bool = False):
     try:
         if entry_time or saved_until:
             if not (entry_time and saved_until):
                 raise ValueError('回看需要开仓和行情截止时间')
             return watch_chart(symbol, provider, True, entry_time=entry_time, saved_until=saved_until)
-        return watch_chart(symbol, provider, local_only)
+        return watch_chart(symbol, provider, local_only, live=live)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from None
     except Exception:
