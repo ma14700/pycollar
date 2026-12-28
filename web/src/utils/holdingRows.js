@@ -3,7 +3,7 @@ export function holdingRows(list,results,query,filter){
   return list.map(entry=>{
     const value=results.get(entry);
     const outcome=value?.outcome;
-    const status=!value?'计算中':value.error?'行情不足':outcome.exit?'模拟离场':outcome.stop==null?'待离场':'持有中';
+    const status=!value?'计算中':value.mismatch?'核对成交':value.error?'行情不足':outcome.exit?'模拟离场':outcome.stop==null?'待离场':'持有中';
     const price=outcome?.exit?.price??outcome?.last;
     const pnl=price==null?null:(price-entry.price)*entry.side*entry.lots*outcome.multiplier;
     return {entry,status,price,pnl,outcome,error:value?.error};
@@ -26,7 +26,7 @@ export async function loadHoldings(entries,signal,load,receive){
         delete value.outcome.bars;
       }catch(e){
         const detail=e.response?.data?.detail;
-        value={error:typeof detail==='string'?detail:'读取失败，请打开持仓刷新行情后重试。'};
+        value={mismatch:e.response?.status===409,error:typeof detail==='string'?detail:'读取失败，请打开持仓刷新行情后重试。'};
       }
       if(!signal.aborted)receive(entry,value);
     }

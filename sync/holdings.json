@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "saved_at": "2026-12-28T08:27:05.967870Z",
+  "holdings": [
+    {
+      "id": "837a902e-c78a-44d1-a86e-ea256de3cb0a",
+      "symbol": "FU2703",
+      "provider": "tqsdk",
+      "strategy": "C1",
+      "side": -1,
+      "lots": 1,
+      "price": 3646.0,
+      "tick": 1.0,
+      "entry_time": "2026-12-28 11:15",
+      "reentered": false
+    },
+    {
+      "id": "477e0957-24b3-49e4-9476-957ad9faf7bc",
+      "symbol": "SH2703",
+      "provider": "tqsdk",
+      "strategy": "C1",
+      "side": -1,
+      "lots": 1,
+      "price": 1482.0,
+      "tick": 1.0,
+      "entry_time": "2026-12-28 09:00",
+      "reentered": false
+    },
+    {
+      "id": "918455d4-479f-4008-9faf-5a6948c12264",
+      "symbol": "P2705",
+      "provider": "tqsdk",
+      "strategy": "C1",
+      "side": -1,
+      "lots": 1,
+      "price": 9333.0,
+      "tick": 2.0,
+      "entry_time": "2026-12-28 10:00",
+      "reentered": false
+    },
+    {
+      "id": "829c1a0f-45a1-4e2d-b064-bba931fcfecf",
+      "symbol": "SA2705",
+      "provider": "tqsdk",
+      "strategy": "C1",
+      "side": -1,
+      "lots": 2,
+      "price": 1025.0,
+      "tick": 1.0,
+      "entry_time": "2026-12-28 09:00",
+      "reentered": false
+    },
+    {
+      "id": "0debb858-deef-401f-b6af-ca52ac408f16",
+      "symbol": "JM2705",
+      "provider": "tqsdk",
+      "strategy": "C1",
+      "side": -1,
+      "lots": 1,
+      "price": 1378.0,
+      "tick": 0.5,
+      "entry_time": "2026-12-28 09:00",
+      "reentered": false
+    }
+  ]
+}

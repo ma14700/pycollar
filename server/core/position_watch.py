@@ -166,7 +166,39 @@ def watch_chart(symbol, provider, local_only=False, *, saved_until=None, entry_t
                 bars=[[t, *values] for t, values in zip(rows.index.strftime('%Y-%m-%d %H:%M'), rows.values.tolist())])
 
 
-def watch_position(symbol, provider, entry_time, price, side, lots, strategy, tick, reentered=False, local_only=False):
+class FillMismatch(ValueError):
+    """A manually entered fill cannot be reconciled with the recorded quotes."""
+
+
+def check_fill(raw, entry, price, now, symbol):
+    """Resolve a chart's hour label without changing a precise manual timestamp."""
+    start = entry.floor('5min')
+    end = start + pd.Timedelta(minutes=5)
+    if now < end:
+        return
+    index = beijing_index(raw.index)
+    if start not in index:
+        raise ValueError('尚无成交时段的5分钟行情，请刷新行情后再核对。')
+    row = raw.iloc[index.get_loc(start)]
+    if row.Low <= price <= row.High:
+        return start if entry == start and row.Open != price else None
+    # Restrict inference to the selected trading hour, including split sessions.
+    for opening, _, sections in trading_hour_windows(entry, entry, symbol):
+        if opening != entry:
+            continue
+        for left, right in sections:
+            matches = index[(index >= left) & (index < right)
+                            & (index + pd.Timedelta(minutes=5) <= now)
+                            & (raw.Low.to_numpy() <= price) & (raw.High.to_numpy() >= price)]
+            if len(matches):
+                return matches.min()
+        break
+    raise FillMismatch(
+        f'成交价 {price:g} 不在 {start:%Y-%m-%d %H:%M}–{end:%H:%M} 的行情范围'
+        f' {row.Low:g}–{row.High:g} 内。请核对成交时间和价格，行情更新后会自动重算。')
+
+
+def watch_position(symbol, provider, entry_time, price, side, lots, strategy, tick, reentered=False, local_only=False, live=False):
     now = pd.Timestamp.now(tz='Asia/Shanghai').tz_localize(None)
     entry = pd.Timestamp(entry_time)
     if entry > now:
@@ -175,14 +207,31 @@ def watch_position(symbol, provider, entry_time, price, side, lots, strategy, ti
     raw, cached = load_minutes(symbol, provider, start, str(entry.date()), local_only)
     if raw is None or raw.empty:
         raise ValueError('本地尚无该合约行情')
+    estimate = check_fill(raw, entry, price, now, symbol) if live and trading_hour_start(entry, symbol) is not None else None
     bars = watch_hours(raw, symbol, provider, now)
-    result = replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reentered, now, bars)
+    if estimate is not None:
+        # Only the move from fill to close is known to be post-fill. Keep the
+        # original hourly bars for ATR and indicator calculations.
+        raw = raw.copy()
+        raw.index = beijing_index(raw.index)
+        close = raw.at[estimate, 'Close']
+        raw.loc[estimate, ['Open','High','Low']] = [price,max(price,close),min(price,close)]
+        entry = estimate
+    result = replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reentered, now, bars,
+                    estimated=estimate is not None)
+    if live:
+        result['cached'] = cached
+        result['current'] = pd.Timestamp(result['updated']) >= last_scheduled_close(symbol, now)
+    if estimate is not None:
+        result['estimated_fill'] = dict(start=estimate.strftime('%Y-%m-%d %H:%M'),
+                                        end=(estimate+pd.Timedelta(minutes=5)).strftime('%Y-%m-%d %H:%M'))
+        result['events'][0]['detail'] += ' 按首次覆盖成交价的5分钟线估算，该段只核对成交价至收盘价的变动。'
     if cached and not local_only:
         result['notes'].insert(0, '行情源更新失败，以下仅为本地缓存回放。')
     return result
 
 
-def replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reentered, now, bars=None):
+def replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reentered, now, bars=None, *, estimated=False):
     params = WATCH_DEFAULTS[strategy]
     activation = params.trail_activate_pct / 100
     product = symbol.rstrip('0123456789')
@@ -267,7 +316,7 @@ def replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reen
         stop = round(side*level, 8)
         if not partial:
             trail.append([stamp(start), stop])
-        if partial or (i == j and entry != first):
+        if partial or (i == j and (entry != first or estimated)):
             part = raw.loc[max(start, cut):]
             if not partial:
                 part = part.loc[part.index < bars.bar_end.iloc[i]]

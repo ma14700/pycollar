@@ -3,7 +3,8 @@ from tempfile import TemporaryDirectory
 from pathlib import Path
 from unittest.mock import patch
 import pandas as pd
-from server.core.position_watch import replay, watch_chart, last_scheduled_close, daily_prefix
+from server.core.position_watch import (replay, watch_chart, last_scheduled_close, daily_prefix,
+                                        watch_position, check_fill, FillMismatch)
 from server.core.synthetic_hour import trading_hour_windows
 
 
@@ -20,6 +21,45 @@ class PositionWatchTest(unittest.TestCase):
     def run_at(self, time, strategy='A', side=1):
         return replay(self.raw,'JM2605','tqsdk',self.entry,100.,side,1,strategy,.5,False,
                       pd.Timestamp('2026-03-06 '+time))
+
+    def test_live_fill_cannot_use_earlier_sa_stop(self):
+        from server.core.synthetic_hour import synthesize_hour
+        self.raw.loc[self.entry:] = [1027,1029,1026,1027]
+        self.raw.loc[self.entry:'2026-03-06 09:25'] = [1032,1036,1031,1033]
+        self.raw.loc[self.entry] = [1033,1034,1031,1032]
+        self.raw.loc['2026-03-06 09:30'] = [1028,1036,1026,1029]
+        self.raw = self.raw.loc[:'2026-03-06 09:55']
+        self.raw.loc[:'2026-03-05'] = [1030,1034,1027,1030]
+        hours = synthesize_hour(self.raw,'SA2705',now=pd.Timestamp('2026-03-06 10:00'))
+        with (patch('server.core.position_watch.load_minutes', return_value=(self.raw,True)),
+              patch('server.core.position_watch.watch_hours',return_value=hours)):
+            def run():
+                return watch_position('SA2705','tqsdk',str(self.entry),1027,-1,1,'C1',1,live=True)
+            result=run()
+            self.assertEqual(result['estimated_fill']['start'],'2026-03-06 09:30')
+            self.assertEqual(result['stop'],1034)
+            self.assertIsNone(result['exit'])
+            self.assertEqual(self.raw.loc['2026-03-06 09:30','High'],1036)
+            self.raw.loc['2026-03-06 09:45','High']=1035
+            self.assertEqual(run()['exit']['time'],'2026-03-06 09:45')
+
+    def test_estimation_stays_in_trading_hour(self):
+        self.raw.loc['2026-03-06 13:35','Low']=96
+        start=pd.Timestamp('2026-03-06 11:15')
+        now=pd.Timestamp('2026-03-06 14:15')
+        self.assertEqual(check_fill(self.raw,start,97,now,'SA2705'),pd.Timestamp('2026-03-06 13:35'))
+        for stamp in ['10:00','11:16']:
+            with self.assertRaises(FillMismatch):
+                check_fill(self.raw,pd.Timestamp('2026-03-06 '+stamp),97,now,'SA2705')
+
+    def test_fill_check_only_uses_completed_minutes(self):
+        end = self.entry + pd.Timedelta(minutes=5)
+        check_fill(self.raw, self.entry, 99, end-pd.Timedelta(seconds=1),'SA2705')
+        for price in (99.5,100,100.5):
+            check_fill(self.raw, self.entry+pd.Timedelta(minutes=2), price, end,'SA2705')
+        with self.assertRaisesRegex(FillMismatch, '99.5–100.5') as ctx:
+            check_fill(self.raw, self.entry, 99, end,'SA2705')
+        self.assertNotIn('后续首次', str(ctx.exception))
 
     def test_daily_history_excludes_first_visible_trading_day(self):
         daily=self.raw.resample('D').first().dropna()

@@ -19,6 +19,16 @@ test('holding list keeps failed rows, calculates long and short results and filt
   assert.equal(holdingRows(entries,results,' jm ','持有中').length,1);
   assert.equal(holdingRows(entries,results,'2026-07','模拟离场')[0].entry.id,1);
 });
+test('inconsistent fills request verification without a simulated exit or PnL',async()=>{
+  const results=new Map();
+  await loadHoldings(entries,new AbortController().signal,async()=>{
+    throw {response:{status:409,data:{detail:'请核对时间'}}};
+  },(entry,value)=>results.set(entry,value));
+  const rows=holdingRows(entries,results,'','核对成交');
+  assert.equal(rows.length,entries.length);
+  assert.equal(rows[0].pnl,null);
+  assert.equal(rows[0].error,'请核对时间');
+});
 test('closing the modal stops the replay queue and ignores late results',async()=>{
   const c=new AbortController();
   let started=0;

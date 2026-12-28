@@ -31,7 +31,7 @@ from core.market_cache import MarketCache, ResourceValue
 from core.candle_compare import compare_market_candles
 from core.cross_probability import market_cross_probability
 from core.year_cross import year_cross
-from core.position_watch import watch_position, watch_chart, daily_prefix
+from core.position_watch import watch_position, watch_chart, daily_prefix, FillMismatch
 from core.trend_scan import scan_index
 from core.simulated_market import load_replay_market, load_replay_daily
 from core.simulation_history import save_snapshot, SnapshotConflict, simulation_page, summarize as simulation_summary
@@ -45,6 +45,7 @@ from sqlalchemy.orm import Session
 from dependencies import get_db
 from routers.backtest import router as backtest_router
 from routers.blind_training import router as blind_router
+from routers.holding_sync import router as holding_sync_router
 
 # 初始化数据库
 init_db()
@@ -53,6 +54,7 @@ app = FastAPI()
 app.add_exception_handler(Exception, unexpected_error)
 app.include_router(backtest_router)
 app.include_router(blind_router)
+app.include_router(holding_sync_router)
 
 # 配置 CORS
 app.add_middleware(
@@ -687,10 +689,16 @@ class WatchRequest(BaseModel):
     reentered: bool = False
 
 
+class PositionWatchRequest(WatchRequest):
+    live: bool = True
+
+
 @app.post('/api/strategy/position-watch')
-def position_watch(request: WatchRequest):
+def position_watch(request: PositionWatchRequest):
     try:
         return watch_position(**request.model_dump())
+    except FillMismatch as error:
+        raise HTTPException(status_code=409, detail=str(error)) from None
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from None
     except Exception:
