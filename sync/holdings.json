@@ -1,18 +1,45 @@
 {
   "version": 1,
-  "saved_at": "2026-12-28T08:27:05.967870Z",
+  "saved_at": "2026-12-28T17:31:03.941339Z",
   "holdings": [
     {
-      "id": "837a902e-c78a-44d1-a86e-ea256de3cb0a",
+      "id": "6530a1a1-ff16-4519-b76b-1d86edf5620b",
+      "symbol": "MA2703",
+      "provider": "tqsdk",
+      "strategy": "C1",
+      "side": -1,
+      "lots": 1,
+      "price": 3227.0,
+      "tick": 1.0,
+      "entry_time": "2026-12-28 22:00",
+      "reentered": false,
+      "entry_reason": "外盘下跌"
+    },
+    {
+      "id": "c19c8078-4681-4148-b654-c1ea7e7eb660",
+      "symbol": "SA2705",
+      "provider": "tqsdk",
+      "strategy": "C1",
+      "side": -1,
+      "lots": 3,
+      "price": 1028.0,
+      "tick": 1.0,
+      "entry_time": "2026-12-28 21:00",
+      "reentered": false,
+      "entry_reason": "60分钟macd死叉，持仓主力空单多"
+    },
+    {
+      "id": "874d4cdb-6677-42cc-aa57-cbe3b0fa3590",
       "symbol": "FU2703",
       "provider": "tqsdk",
       "strategy": "C1",
       "side": -1,
       "lots": 1,
-      "price": 3646.0,
+      "price": 3655.0,
       "tick": 1.0,
-      "entry_time": "2026-12-28 11:15",
-      "reentered": false
+      "entry_time": "2026-12-28 21:00",
+      "reentered": false,
+      "entry_reason": ""
     },
     {
       "id": "477e0957-24b3-49e4-9476-957ad9faf7bc",
@@ -24,31 +51,8 @@
       "price": 1482.0,
       "tick": 1.0,
       "entry_time": "2026-12-28 09:00",
-      "reentered": false
-    },
-    {
-      "id": "918455d4-479f-4008-9faf-5a6948c12264",
-      "symbol": "P2705",
-      "provider": "tqsdk",
-      "strategy": "C1",
-      "side": -1,
-      "lots": 1,
-      "price": 9333.0,
-      "tick": 2.0,
-      "entry_time": "2026-12-28 10:00",
-      "reentered": false
-    },
-    {
-      "id": "829c1a0f-45a1-4e2d-b064-bba931fcfecf",
-      "symbol": "SA2705",
-      "provider": "tqsdk",
-      "strategy": "C1",
-      "side": -1,
-      "lots": 2,
-      "price": 1025.0,
-      "tick": 1.0,
-      "entry_time": "2026-12-28 09:00",
-      "reentered": false
+      "reentered": false,
+      "entry_reason": ""
     },
     {
       "id": "0debb858-deef-401f-b6af-ca52ac408f16",
@@ -60,7 +64,8 @@
       "price": 1378.0,
       "tick": 0.5,
       "entry_time": "2026-12-28 09:00",
-      "reentered": false
+      "reentered": false,
+      "entry_reason": ""
     }
   ]
 }
