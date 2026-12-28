@@ -20,7 +20,7 @@ import {watchMarkers} from '../utils/watchMarkers';
 import { getChartPalette } from '../utils/chartTheme';
 import { useTheme } from '../context/ThemeContext';
 
-const storage = 'pycollar.watch.v1';
+import {storage} from '../utils/holdingSync';
 const format = 'YYYY-MM-DD HH:mm';
 const fmt = n => n == null ? '—' : Number(n.toFixed(2)).toLocaleString('zh-CN', {useGrouping:false});
 const providers = [{value:'tqsdk',label:'天勤'}, {value:'gm',label:'掘金'}, {value:'tdx',label:'通达信'}];

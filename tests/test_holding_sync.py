@@ -41,3 +41,56 @@ class HoldingSyncTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             sync.save(sync.Snapshot(version=1, saved_at=None, holdings=[]))
         self.assertEqual(self.path.read_text(), "{")
+
+    def init_repo(self):
+        root = self.path.parents[1]
+        self.enterContext(patch.object(sync, "REPO", str(root / "remote.git")))
+        git = sync.git
+        git("init", "-b", "master")
+        git("config", "user.name", "Test")
+        git("config", "user.email", "test@example.org")
+        git("init", "--bare", "-b", "master", sync.REPO)
+        git("remote", "add", "origin", sync.REPO)
+        sync.save(sync.Snapshot(version=1, saved_at=None, holdings=[]))
+        git("add", sync.TRACKED)
+        git("commit", "-m", "Initial")
+        git("push", "origin", "master")
+        (root / "other.txt").write_text("private")
+        git("add", "other.txt")
+        data = sync.preview()
+        data.holdings.append(sync.Holding(**self.item))
+        return data
+
+    def test_push_only_holdings_then_noop_and_retry(self):
+        data = self.init_repo()
+        result = sync.publish(data)
+        self.assertTrue(result["pushed"])
+        self.assertEqual(sync.git("diff", "--cached", "--name-only"), "other.txt")
+        self.assertEqual(sync.git("ls-tree", "-r", "--name-only", "origin/master"), sync.TRACKED)
+        self.assertFalse(sync.publish(sync.preview())["pushed"])
+        data = sync.preview()
+        data.holdings.clear()
+        sync.save(data)
+        sync.git("commit", "--only", "-m", sync.SUBJECT, "--", sync.TRACKED)
+        self.assertTrue(sync.publish(sync.preview())["pushed"])
+        self.assertEqual(sync.git("rev-parse", "HEAD"), sync.git("rev-parse", "origin/master"))
+
+    def test_reject_unrelated_unpushed_commit(self):
+        data = self.init_repo()
+        sync.git("commit", "-m", "Private")
+        with self.assertRaises(HTTPException) as caught:
+            sync.publish(data)
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertEqual(sync.preview().holdings, [])
+
+    def test_remote_ahead_keeps_local_file(self):
+        data = self.init_repo()
+        git = sync.git
+        git("clone", sync.REPO, "home")
+        git("-C", "home", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+            "commit", "--allow-empty", "-m", "Home change")
+        git("-C", "home", "push", "origin", "master")
+        with self.assertRaises(HTTPException) as caught:
+            sync.publish(data)
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertEqual(sync.preview().holdings, [])
