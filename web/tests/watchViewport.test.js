@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as echarts from 'echarts';
-import {initialWindow, readWindow, refreshedWindow, watchZoom, watchKeyStep, stepWatchWindow, tradeWindow} from '../src/utils/watchViewport.js';
+import {jumpWatchWindow, initialWindow, readWindow, refreshedWindow, watchZoom, watchKeyStep, stepWatchWindow, tradeWindow} from '../src/utils/watchViewport.js';
 
 const times=Array.from({length:170},(_,i)=>new Date(Date.UTC(2026,8,1,i)).toISOString());
 
@@ -79,4 +79,14 @@ test('ECharts keeps dragged range on fill, replay and refreshed history',()=>{
     draw(['2026-08-31',...times,'2026-10-01'],100);
     assert.deepEqual(readWindow(chart),dragged);
   }finally{chart.dispose()}
+});
+
+test('normal replay starts at latest and jumps to either edge at the current zoom',()=>{
+  assert.deepEqual(initialWindow(times,null,false,true),[times[114],times[169]]);
+  assert.deepEqual(initialWindow(times.slice(0,8),null,false,true),[times[0],times[7]]);
+  const moves=[];
+  const chart={dispatchAction:({startValue,endValue})=>moves.push([startValue,endValue])};
+  jumpWatchWindow(chart,times,[times[80],times[112]],true);
+  jumpWatchWindow(chart,times,[times[0],times[32]],false);
+  assert.deepEqual(moves,[[0,32],[137,169]]);
 });

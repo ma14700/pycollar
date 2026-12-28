@@ -29,6 +29,12 @@ class HoldingSyncTests(unittest.TestCase):
         self.assertEqual(caught.exception.status_code, 409)
         self.assertEqual(sync.preview(), saved)
 
+    def test_entry_reason(self):
+        self.assertEqual(sync.Holding(**self.item).entry_reason, "")
+        note = "回踩企稳，收阳"
+        sync.save(sync.Snapshot(version=1, saved_at=None, holdings=[dict(self.item, entry_reason=note)]))
+        self.assertEqual(sync.preview().holdings[0].entry_reason, note)
+
     def test_invalid_record_or_duplicates(self):
         for items in [[self.item, self.item], [dict(self.item, lots=0)],
                       [dict(self.item, entry_time="2026-02-30 09:00")]]:

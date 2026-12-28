@@ -41,6 +41,7 @@ class Holding(BaseModel):
     tick: float = Field(gt=0, allow_inf_nan=False)
     entry_time: str = Field(pattern=r"^\d{4}-\d\d-\d\d \d\d:\d\d$")
     reentered: bool = False
+    entry_reason: str = Field(default="", max_length=500)
 
     @model_validator(mode="after")
     def validate_time(self):

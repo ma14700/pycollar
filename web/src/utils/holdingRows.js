@@ -1,3 +1,22 @@
+import {futuresMap} from '../constants/index.js';
+
+export function contractLabel(symbol){
+  const name=futuresMap[symbol.toUpperCase().replace(/\d+$/,'')];
+  return name?name+' '+symbol:symbol;
+}
+
+export function holdingSummary(rows){
+  let closed=0,floating=0,count=0;
+  for(const {pnl,outcome} of rows){
+    if(!Number.isFinite(pnl))continue;
+    const cents=Math.round(pnl*100);
+    if(outcome?.exit)closed+=cents;
+    else floating+=cents;
+    count++;
+  }
+  return {count,closed:closed/100,floating:floating/100,total:(closed+floating)/100};
+}
+
 export function holdingRows(list,results,query,filter){
   const needle=query.trim().toUpperCase();
   return list.map(entry=>{
@@ -6,10 +25,10 @@ export function holdingRows(list,results,query,filter){
     const status=!value?'计算中':value.mismatch?'核对成交':value.error?'行情不足':outcome.exit?'模拟离场':outcome.stop==null?'待离场':'持有中';
     const price=outcome?.exit?.price??outcome?.last;
     const pnl=price==null?null:(price-entry.price)*entry.side*entry.lots*outcome.multiplier;
-    return {entry,status,price,pnl,outcome,error:value?.error};
+    return {entry,status,price,pnl:Number.isFinite(pnl)?pnl:null,outcome,error:value?.error};
   }).filter(({entry,status})=>
     (filter==='全部'||status===filter)&&
-    [entry.symbol,entry.strategy,entry.entry_time].some(v=>v.toUpperCase().includes(needle)));
+    [contractLabel(entry.symbol),entry.strategy,entry.entry_time,entry.entry_reason??''].some(v=>v.toUpperCase().includes(needle)));
 }
 
 // Limit concurrent local replays. A failed contract must not block other rows.

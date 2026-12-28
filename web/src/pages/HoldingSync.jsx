@@ -10,7 +10,7 @@ const options={headers:{'X-Holdings-Sync':'1'},timeout:10000};
 function preview(label,items){
   return <div>
     <strong>{label}（{items.length} 笔）</strong>
-    {items.map(p=><div key={p.id}>{p.symbol} · {p.side===1?'多':'空'} {p.lots} 手 · {p.price} · {p.entry_time} · {p.strategy} · {p.provider}{p.reentered?' · 重入':''}</div>)}
+    {items.map(p=><div key={p.id}>{p.symbol} · {p.side===1?'多':'空'} {p.lots} 手 · {p.price} · {p.entry_time} · {p.strategy} · {p.provider}{p.reentered?' · 重入':''}{p.entry_reason&&<div style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>开仓理由 · {p.entry_reason}</div>}</div>)}
   </div>;
 }
 
@@ -88,7 +88,7 @@ export default function HoldingSync({list,disabled,restore}){
   return <>
     <Button disabled={disabled||busy} onClick={()=>run('preview')}>持仓同步</Button>
     <Button icon={<GithubOutlined/>} title="公开推送本机模拟持仓，仅提交 sync/holdings.json"
-      disabled={disabled} loading={busy} onClick={()=>run('github')}>同步到 GitHub</Button>
+      disabled={disabled} loading={busy} onClick={()=>run(list.some(p=>p.entry_reason)?'preview':'github')}>同步到 GitHub</Button>
     <Modal title="持仓同步" open={!!snapshot} onCancel={()=>!busy&&setSnapshot(null)} footer={null} width={610}>
       {snapshot&&<Space direction="vertical" size="middle" style={{width:'100%'}}>
         <Alert type="warning" showIcon message="项目文件为明文，推送到公开 GitHub 后任何人都能看到历史记录。"
@@ -96,7 +96,7 @@ export default function HoldingSync({list,disabled,restore}){
         {preview('本机浏览器',list)}
         {preview(snapshot.saved_at?'项目文件 · '+new Date(snapshot.saved_at).toLocaleString():'尚无项目文件',snapshot.holdings)}
         <Space wrap>
-          <Popconfirm title={'用本机 '+list.length+' 笔覆盖项目并公开推送？'} onConfirm={()=>run('github')} okText="确认推送" cancelText="取消">
+          <Popconfirm title={'用本机 '+list.length+' 笔覆盖项目并公开推送（包括开仓理由）？'} onConfirm={()=>run('github')} okText="确认推送" cancelText="取消">
             <Button disabled={busy} icon={<GithubOutlined/>}>同步到 GitHub</Button>
           </Popconfirm>
           <Popconfirm title={'用本机 '+list.length+' 笔覆盖项目文件？'} onConfirm={()=>run('save')} okText="确认保存" cancelText="取消">

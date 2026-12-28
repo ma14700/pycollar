@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {holdingRows,loadHoldings} from '../src/utils/holdingRows.js';
+import {contractLabel,holdingRows,holdingSummary,loadHoldings} from '../src/utils/holdingRows.js';
 
 const entries=['JM2705','FU2703','A2701','MA2705'].map((symbol,id)=>({
   symbol,id,entry_time:'2026-07-01 21:00',strategy:'C1',price:100,side:id===0?-1:1,lots:2
@@ -34,4 +34,20 @@ test('closing the modal stops the replay queue and ignores late results',async()
   let started=0;
   await loadHoldings(entries,c.signal,async()=>{started++;await Promise.resolve();c.abort();return {data:{}}},()=>assert.fail());
   assert.equal(started,2);
+});
+
+test('contract names are searchable and totals follow filters, excluding missing quotes',()=>{
+  const results=new Map([[entries[0],{outcome:{last:95,multiplier:10,stop:120}}],
+    [entries[1],{outcome:{exit:{price:89},multiplier:10}}],[entries[2],{error:'行情不足'}]]);
+  const select=q=>holdingRows(entries,results,q,'全部');
+  assert.equal(contractLabel('jm2705'),'焦煤 jm2705');
+  assert.equal(contractLabel('ZZ2705'),'ZZ2705');
+  assert.deepEqual(holdingSummary(select('')),{count:2,floating:100,closed:-220,total:-120});
+  assert.deepEqual(holdingSummary(select('燃油')),{count:1,floating:0,closed:-220,total:-220});
+  assert.equal(holdingSummary(select('甲醇')).count,0);
+});
+
+test('reason search works even before quotes return',()=>{
+  const list=[...entries,{...entries[0],entry_reason:'回踩 MA20'}];
+  assert.equal(holdingRows(list,new Map(),'回踩 ma20','全部').length,1);
 });

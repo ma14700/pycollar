@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, AutoComplete, Button, Card, Col, DatePicker, Empty, Form, InputNumber, Modal, message,
+import { Alert, AutoComplete, Button, Card, Col, DatePicker, Empty, Form, Input, InputNumber, Modal, message,
   Popconfirm, Row, Segmented, Select, Space, Statistic, Switch, Table, Tag, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
@@ -15,7 +15,7 @@ import {practiceError} from '../utils/practiceError';
 import WatchDaily from './WatchDaily';
 import {randomId} from '../utils/randomId';
 import ThemedChart from '../components/ThemedChart';
-import { initialWindow, readWindow, refreshedWindow, watchZoom, watchKeyStep, stepWatchWindow, tradeWindow } from '../utils/watchViewport';
+import { jumpWatchWindow, initialWindow, readWindow, refreshedWindow, watchZoom, watchKeyStep, stepWatchWindow, tradeWindow } from '../utils/watchViewport';
 import {watchMarkers} from '../utils/watchMarkers';
 import { getChartPalette } from '../utils/chartTheme';
 import { useTheme } from '../context/ThemeContext';
@@ -35,6 +35,7 @@ const defaults = {provider:'tqsdk',product:'JM0',strategy:'C1',lots:1,tick:0.5,s
 const fallback = ['JM0','FU0','A0','MA0','SH0','AG0','P0','M0'].map(code=>({code,name:code}));
 const title = p => [p.symbol,p.side===1?'多':'空',p.lots+'手',p.strategy+'版',p.entry_time].join(' · ');
 
+const reasonProps={placeholder:'例如 60 分钟金叉，回踩 MA20 后收阳',maxLength:500,showCount:true,autoSize:{minRows:2,maxRows:5}};
 function Editor({value, save, cancel}) {
   const [form] = Form.useForm();
   const product = Form.useWatch('product',form);
@@ -78,17 +79,21 @@ function Editor({value, save, cancel}) {
         <Col span={9}><Form.Item name="price" label="实际成交价" rules={[{required:true,type:'number',min:0.000001}]}><InputNumber style={{width:'100%'}}/></Form.Item></Col>
         <Col span={7}><Form.Item name="lots" label="手数" rules={[{required:true,type:'integer',min:1}]}><InputNumber min={1} precision={0} style={{width:'100%'}}/></Form.Item></Col>
       </Row>
+      <Form.Item name="entry_reason" label="开仓理由（选填）">
+        <Input.TextArea {...reasonProps}/>
+      </Form.Item>
       <Typography.Text type="secondary">默认保存到浏览器，可手动同步到项目，不连接交易账户。</Typography.Text>
     </Form>
   </Modal>;
 }
 
-function Chart({bars,p,result,pick,dailyRef,reviewRange,live=false}) {
+function Chart({bars,p,result,pick,dailyRef,reviewRange,live=false,replay=false}) {
+  const [atStart,setAtStart]=useState(false);
   const {isDark}=useTheme();
   const colors=getChartPalette(isDark);
   const times=React.useMemo(()=>bars.map(b=>b[0]),[bars]);
   const viewport=React.useRef(null);
-  if(!viewport.current)viewport.current=reviewRange||initialWindow(times,p.entry_time,live);
+  if(!viewport.current)viewport.current=reviewRange||initialWindow(times,p.entry_time,live,replay);
   const previousEnd=React.useRef(times.at(-1));
   const range=refreshedWindow(times,viewport.current,previousEnd.current,p.entry_time,live);
   useEffect(()=>{
@@ -167,6 +172,7 @@ function Chart({bars,p,result,pick,dailyRef,reviewRange,live=false}) {
     chartRef.current=instance;
     instance.on('datazoom',()=>{
       viewport.current=readWindow(instance);
+      if(replay)setAtStart(viewport.current[0]===instance.getOption().xAxis[0].data[0]);
       dailyRef.current?.observe(viewport.current[1]);
     });
     instance.getZr().on('click',e=>{
@@ -176,15 +182,13 @@ function Chart({bars,p,result,pick,dailyRef,reviewRange,live=false}) {
         latest.current?.(i);
       }
     });
-  },[dailyRef]);
+  },[dailyRef,replay]);
   return <>
-    {live&&<Button size="small" style={{marginBottom:6}} onClick={()=>{
+    {(live||replay)&&<Button size="small" style={{marginBottom:6}} onClick={()=>{
       const chart=chartRef.current;
       if(!chart||chart.isDisposed())return;
-      const {startValue,endValue}=watchZoom(times,viewport.current)[0];
-      chart.dispatchAction({type:'dataZoom',dataZoomIndex:0,startValue:Math.max(0,times.length-1-endValue+startValue),endValue:times.length-1});
-      dailyRef.current?.observe(times.at(-1));
-    }}>回到最新 K 线</Button>}
+      jumpWatchWindow(chart,times,viewport.current,replay&&!atStart);
+    }}>{replay&&!atStart?'回到最初 K 线':'回到最新 K 线'}</Button>}
     <ThemedChart option={option} atr={{period:14,values:bars.map(b=>b[11])}} height="clamp(510px,66vh,820px)" onChartReady={ready}/>
     {(reviewRange||markers.length>0||index>=0)&&<Space wrap size={6} style={{marginBlock:8}}>
       <Typography.Text type="secondary">交易过程 · 点击可定位</Typography.Text>
@@ -312,6 +316,7 @@ function Tracker({config,record,save,practice,book,saving,setSaving,remember,liv
   const dailyRef=React.useRef(null);
   const symbol=config.symbol;
   const side=p.side;
+  const [reason,setReason]=useState(record?.entry_reason??'');
   const order=side&&!practice?p:null;
   useEffect(()=>{
     const controller=new AbortController();
@@ -384,7 +389,7 @@ function Tracker({config,record,save,practice,book,saving,setSaving,remember,liv
     if(saving)return;
     if(live){
       try{
-        save({...p,side:s,id:randomId()});
+        save({...p,entry_reason:reason.trim(),side:s,id:randomId()});
       }catch{
         setReplayError('持仓未保存，请检查浏览器本地存储空间。');
       }
@@ -393,7 +398,7 @@ function Tracker({config,record,save,practice,book,saving,setSaving,remember,liv
     setData(null);setReplayError('');
     if(!practice){
       trackingId.current=randomId();
-      opening.current={...p,side:s,id:undefined};
+      opening.current={...p,entry_reason:reason.trim(),side:s,id:undefined};
       setSaving(true);setP(opening.current);return;
     }
     const request=retry||{...p,side:s,request_id:randomId()};
@@ -416,13 +421,14 @@ function Tracker({config,record,save,practice,book,saving,setSaving,remember,liv
   function pick(i){
     const b=bars[i];
     if(b&&!saving&&!pending){
+      if(side)setReason('');
       if(live){
         dailyRef.current?.observe(b[0]);
-        change({entry_time:b[0],price:b[1],id:undefined,reentered:false,...(side?{lots:1}:{})});
+        change({entry_time:b[0],price:b[1],id:undefined,reentered:false,...(side?{lots:1,entry_reason:''}:{})});
         return;
       }
       dailyRef.current?.observe(b[0],true);
-      change({entry_time:b[0],price:b[1],id:undefined,reentered:false});
+      change({entry_time:b[0],price:b[1],id:undefined,reentered:false,...(side?{entry_reason:''}:{})});
     }
   }
   const valid=!!info&&!saving&&!!p.entry_time&&p.price>0&&p.lots>=1&&p.tick>0&&(!practice||!!book&&!saved&&!pending);
@@ -443,15 +449,16 @@ function Tracker({config,record,save,practice,book,saving,setSaving,remember,liv
     <Row gutter={[14,14]}>
       <Col xs={24} lg={16}>
         <Card size="small" title={live?'点击 K 线新增持仓':'点击 K 线选择开仓位置'} extra={<Tag>北京时间</Tag>}>
-          {bars?<Chart bars={bars} p={p} result={data} pick={pick} dailyRef={dailyRef} live={live}/>:<Empty style={{margin:'140px auto'}} description={busy?'正在加载合约 K 线…':'暂无图形'}/>}
+          {bars?<Chart bars={bars} p={p} result={data} pick={pick} dailyRef={dailyRef} live={live} replay={!live&&!practice}/>:<Empty style={{margin:'140px auto'}} description={busy?'正在加载合约 K 线…':'暂无图形'}/>}
           <Typography.Text type="secondary"><kbd>←</kbd> 后退一根，<kbd>→</kbd> 前进一根，按住连续移动。滚轮缩放，拖动浏览。{live?'点图后在右侧核对成交价和时间，选择方向保存。':'按所选 K 线开盘成交，ATR 取上一根收盘值。'}绿色阶梯线为当根有效保护价。</Typography.Text>
         </Card>
       </Col>
       <Col xs={24} lg={8}>
-        {bars&&<WatchDaily ref={dailyRef} info={info} entry={live?undefined:p.entry_time} initialTime={live?bars.at(-1)[0]:undefined}/>}
+        {bars&&<WatchDaily ref={dailyRef} info={info} entry={live?undefined:p.entry_time} initialTime={!practice?bars.at(-1)[0]:undefined}/>}
         <Card size="small" title={live&&!side&&p.entry_time?'新增持仓 · '+symbol:p.entry_time||'请在左图选择 K 线'} extra={side?<Tag color={side===1?'red':'green'}>{side===1?'多单':'空单'}</Tag>:null}>
           <Space direction="vertical" style={{width:'100%'}} size={12}>
             {live&&record&&side?<><b>{title(p)} · 开仓价 {p.price}</b>
+              <div style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}><b>开仓理由　</b>{p.entry_reason?.trim()||'未填写'}</div>
               {data?<Result data={data} p={p}/>:replaying?'正在计算保护价…':replayError?'请核对上方提示，可通过「编辑记录」修正成交信息。':'等待持仓行情'}
             </>:live&&!p.entry_time?<><Typography.Text>点击左侧 K 线，自动带入时间和开盘价。</Typography.Text>
               <Button onClick={()=>addPosition()}>手动录入</Button></>:<>
@@ -459,7 +466,7 @@ function Tracker({config,record,save,practice,book,saving,setSaving,remember,liv
               <DatePicker aria-label="成交时间" value={dayjs(p.entry_time)} allowClear={false}
                 showTime={{format:'HH:mm'}} format={format} onChange={v=>change({entry_time:v.format(format)})}/>
               <Button onClick={()=>{
-                setReplayError('');setData(null);setP(record||config);
+                setReplayError('');setData(null);setP(record||config);setReason(record?.entry_reason??'');
                 dailyRef.current?.observe(bars.at(-1)[0]);
               }}>取消新增</Button>
             </Space>}
@@ -472,6 +479,10 @@ function Tracker({config,record,save,practice,book,saving,setSaving,remember,liv
               {[['price','开仓价'],['lots','手数'],['tick','最小变动价位']].map(([key,label],i)=>
                 <Col span={[9,6,9][i]} key={key}>{label}<InputNumber aria-label={label} style={{width:'100%'}} min={i===1?1:0.000001} precision={i===1?0:undefined} value={p[key]} onChange={x=>change({[key]:x})}/></Col>)}
             </Row>
+            {!practice&&<div style={{paddingBottom:16}}>开仓理由（选填）
+              <Input.TextArea {...reasonProps} aria-label="开仓理由" disabled={saving} value={reason}
+                onChange={e=>setReason(e.target.value)}/>
+            </div>}
             {canReenter(p.strategy)&&<Space><Switch size="small" checked={p.reentered} onChange={reentered=>change({reentered})}/>本笔为 MA144 重入单</Space>}
             <Row gutter={8}>{[1,-1].map(s=><Col span={12} key={s}>
               <Button block type="primary" style={valid?{background:s===1?'#cf4149':'#08856b'}:{}} disabled={!valid} onClick={()=>enter(s)}>{live?(s===1?'保存多单':'保存空单'):(s===1?'开多':'开空')}</Button>
@@ -479,7 +490,7 @@ function Tracker({config,record,save,practice,book,saving,setSaving,remember,liv
             {live?<Typography.Text type="secondary">默认取所选 K 线的开盘价。保存为独立持仓，仅在本机跟踪，不发送委托。</Typography.Text>:practice?<>{saved?<><Alert type="success" showIcon message={'已存入「'+book.name+'」'} description={'初始止损 '+saved.outcome.initial+' · 保本触发 '+saved.outcome.guard+' · 结构启动 '+saved.outcome.trail+'。点选其他 K 线继续练习。'}/>
               <Button block onClick={()=>setData(data?null:saved.outcome)}>{data?'隐藏本笔结果':'查看本笔结果'}</Button>
               {data&&<Result data={data} p={p}/>}</>:<Typography.Text type="secondary">{saving?'正在回放并保存…':!book?'请先选择练习记录或输入名称保存。':'点击开多或开空，自动保存并显示本次模拟交易。'}</Typography.Text>}</>:
-              data?<><Result data={data} p={p}/><Button block onClick={()=>save({...p,id:p.id||trackingId.current||randomId()})}>{p.id?'更新跟踪记录':'保存到跟踪列表'}</Button></>:
+              data?<><Result data={data} p={p}/><Button block onClick={()=>save({...p,entry_reason:reason.trim(),id:p.id||trackingId.current||randomId()})}>{p.id?'更新跟踪记录':'保存到跟踪列表'}</Button></>:
               <Typography.Text type="secondary">{side&&replaying?'正在逐根回放…':'选择方向后，回放至最新行情。仅模拟，不发送委托。'}</Typography.Text>}
             </>}
           </Space>
@@ -609,6 +620,22 @@ export default function PositionWatch(){
     update(items);
     openPosition(items[0]||null);
   }
+  function saveReason(entry,text){
+    try{
+      if(!list.includes(entry)||JSON.stringify(JSON.parse(localStorage.getItem(storage))||[])!==JSON.stringify(list)){
+        message.warning('持仓记录已变化，请刷新后重新核对');
+        return false;
+      }
+      const updated={...entry,entry_reason:text};
+      update(list.map(item=>item.id===entry.id?updated:item));
+      if(record?.id===entry.id)setRecord(updated);
+      message.success(text?'开仓理由已保存':'开仓理由已清空');
+      return true;
+    }catch{
+      message.error('保存失败，请检查浏览器本地存储空间');
+      return false;
+    }
+  }
   function save(p){
     update([p,...list.filter(x=>x.id!==p.id)]);
     if(live)select(p);
@@ -656,7 +683,7 @@ export default function PositionWatch(){
         setSession(old=>old.map(r=>r.key===key?{...r,books:[...r.books,name]}:r));
         setRevision(n=>n+1);
       }}/> }
-    {live&&showHoldings&&<HoldingsModal list={list} current={record} close={()=>setShowHoldings(false)}
+    {live&&showHoldings&&<HoldingsModal saveReason={saveReason} list={list} current={record} close={()=>setShowHoldings(false)}
       onUpdated={entry=>{if(entry.symbol===symbol&&entry.provider===provider)setMarketRevision(n=>n+1)}}
       openPosition={openPosition} edit={setEditing} remove={removePosition} add={()=>addPosition()}
       Review={PracticeReview} providers={providers}/>}

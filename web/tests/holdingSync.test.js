@@ -20,3 +20,10 @@ test('local edits and intentional empty lists survive conflicts',()=>{
   assert.equal(syncAction(b,{saved_at:null,holdings:[]},null,false),'local');
   assert.deepEqual(fields([{...a[0],account:'secret'}]),fields(a));
 });
+
+test('entry reasons sync and empty reasons keep legacy fingerprints',()=>{
+  const noted=[{...a[0],entry_reason:'均线金叉'}];
+  assert.equal(fields(noted)[0].entry_reason,'均线金叉');
+  assert.notEqual(fingerprint(noted),fingerprint(a));
+  assert.equal(fingerprint([{...a[0],entry_reason:''}]),fingerprint(a));
+});

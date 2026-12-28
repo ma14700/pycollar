@@ -2,8 +2,8 @@ export const storage='pycollar.watch.v1';
 export const baseKey=storage+'.syncBase';
 
 export function fields(items){
-  return items.map(({id,symbol,side,lots,price,entry_time,strategy,provider,tick,reentered=false})=>
-    ({id,symbol,side,lots,price,entry_time,strategy,provider,tick,reentered}));
+  return items.map(({id,symbol,side,lots,price,entry_time,strategy,provider,tick,entry_reason,reentered=false})=>
+    ({id,symbol,side,lots,price,entry_time,strategy,provider,tick,reentered,...(entry_reason?{entry_reason}:{})}));
 }
 
 export function fingerprint(items){
