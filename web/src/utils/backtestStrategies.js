@@ -15,13 +15,14 @@ export const FUSION_STRATEGIES = new Set([
 ]);
 export const isFusionStrategy = name => FUSION_STRATEGIES.has(name);
 export const FIXED_CROSS_STRATEGY = 'MA20MA55FixedRiskStrategy';
-import { STAGE_C1, STAGE_C2, STAGE_CATR2, isStageCATR, usesStageReentry } from './stageNames.js';
+import { STAGE_PLUS, STAGE_C1, STAGE_C2, STAGE_CATR2, isStageCATR, usesStageReentry } from './stageNames.js';
 export * from './stageNames.js';
 const STAGE_ATR_DEFAULTS = {
     fast_period: 20, slow_period: 55, fixed_size: 1, atr_period: 14,
     sl_atr: 1, price_tick: 0.5, guard_atr: 3, trail_atr: 5, big_atr: 2,
 };
 const stageDefaults = name => {
+    if (name === STAGE_PLUS) return { ...stageDefaults(STAGE_C1), early_macd: false };
     if (isStageCATR(name)) return { ...STAGE_ATR_DEFAULTS, sl_atr: name === STAGE_CATR2 ? 1.25 : 1 };
     return [STAGE_C1, STAGE_C2].includes(name)
         ? { ...STAGE_DEFAULTS, trail_activate_pct: 3, big_candle_pct: name === STAGE_C1 ? 1.2 : 1.4 }
@@ -45,7 +46,7 @@ export function fixedLotError(name, value) {
     return null;
 }
 export const strategyOptions = Object.entries({ ...Object.fromEntries(tomorrowStrategyOptions.map(item => [item.value,item.label])), ...strategyNameMap }).map(([value,label]) => ({value,label}));
-export const strategyParameterKeys = ['guard_pct','guard_atr','big_atr','price_tick','fast_period','slow_period','exit_period','ma_period','macd_fast','macd_slow','macd_signal','dkx_period','dkx_ma_period','atr_period','atr_multiplier','sl_mult','be_r','max_reentries','size_mode','fixed_size','risk_per_trade','equity_percent','take_profit_points','stop_loss_points','reentry_stop_loss_points','sl_mode','sl_value','tp_mode','tp_value','ma_type','risk_reward_ratio','allow_reverse','use_expma','exit_on_opposite_cross','max_cross_stop_distance','reenter_after_stop','trail_activate_pct','big_candle_pct','breakeven_floor','entry_mode','breakout_bars','max_dist_atr','sl_atr','activate_r','trail_mode','trail_atr','swing_bars','swing_buffer_mode','swing_buffer_value','swing_trend_bar_only','swing_min_body_atr'];
+export const strategyParameterKeys = ['early_macd','guard_pct','guard_atr','big_atr','price_tick','fast_period','slow_period','exit_period','ma_period','macd_fast','macd_slow','macd_signal','dkx_period','dkx_ma_period','atr_period','atr_multiplier','sl_mult','be_r','max_reentries','size_mode','fixed_size','risk_per_trade','equity_percent','take_profit_points','stop_loss_points','reentry_stop_loss_points','sl_mode','sl_value','tp_mode','tp_value','ma_type','risk_reward_ratio','allow_reverse','use_expma','exit_on_opposite_cross','max_cross_stop_distance','reenter_after_stop','trail_activate_pct','big_candle_pct','breakeven_floor','entry_mode','breakout_bars','max_dist_atr','sl_atr','activate_r','trail_mode','trail_atr','swing_bars','swing_buffer_mode','swing_buffer_value','swing_trend_bar_only','swing_min_body_atr'];
 export const pickStrategyParameters = values => Object.fromEntries(
     strategyParameterKeys.filter(key => values[key] !== undefined).map(key => [key, values[key]])
 );
@@ -79,6 +80,7 @@ export function buildStrategyParameters(strategyType, values) {
         params.reenter_after_stop = usesStageReentry(strategyType) || (values.reenter_after_stop ?? false);
         if (typeof params.reenter_after_stop !== 'boolean') throw new Error('MA144重入开关须为布尔值');
         for (const [key, fallback] of Object.entries(stageDefaults(strategyType))) {
+            if (key === 'early_macd') { params.early_macd = values.early_macd === true; continue; }
             if (key === 'price_tick' && usesStageReentry(strategyType)) continue;
             const value = Number(values[key] ?? fallback);
             if (!Number.isFinite(value) || value <= 0 ||

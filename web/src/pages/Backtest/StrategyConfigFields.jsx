@@ -2,7 +2,7 @@ import React from 'react';
 import { Alert, Col, Form, Input, Radio, Row, Select, Switch, InputNumber } from 'antd';
 import RiskRewardInputs from '../../components/RiskRewardInputs';
 import PointExitInputs from '../../components/PointExitInputs';
-import { STAGE_C, STAGE_C1, STAGE_C2, STAGE_CATR1, STAGE_CATR2, isStageC, isStageCATR, usesStageReentry, DUAL90, STAGE_GUARD, strategyOptions, defaultStrategyParameters, isFixedMA144Strategy, isMA55144Strategy, isFusionStrategy, requiresEvenLots, fixedLotError, OPTIMIZABLE_STRATEGIES, FIXED_CROSS_STRATEGY } from '../../utils/backtestStrategies';
+import { STAGE_C, STAGE_PLUS, STAGE_C1, STAGE_C2, STAGE_CATR1, STAGE_CATR2, isStageC, isStageCATR, usesStageReentry, DUAL90, STAGE_GUARD, strategyOptions, defaultStrategyParameters, isFixedMA144Strategy, isMA55144Strategy, isFusionStrategy, requiresEvenLots, fixedLotError, OPTIMIZABLE_STRATEGIES, FIXED_CROSS_STRATEGY } from '../../utils/backtestStrategies';
 import { getMA144ExitStrategy } from '../../utils/ma144ExitStrategies';
 import { DEFAULT_FIXED_LOTS } from '../../utils/tradingDefaults';
 
@@ -42,7 +42,7 @@ const DUAL_MA_STRATEGIES = new Set([
   'MA20MA55RR3Strategy',
   FIXED_CROSS_STRATEGY,
   'MA20MA55PointExitStrategy',
-  STAGE_C, STAGE_C1, STAGE_C2, STAGE_CATR1, STAGE_CATR2, DUAL90, STAGE_GUARD,
+  STAGE_C, STAGE_PLUS, STAGE_C1, STAGE_C2, STAGE_CATR1, STAGE_CATR2, DUAL90, STAGE_GUARD,
   'MA20MA55BigCandleTrailStrategy',
   'MA20MA55ATRChandelierStrategy',
   'MA20MA55BreakoutSwingBullStrategy',
@@ -294,6 +294,8 @@ export default function StrategyConfigFields({
           )}
           {(strategyType === STAGE_GUARD || usesStageReentry(strategyType)) && (
             <>
+              {strategyType===STAGE_PLUS&&<Form.Item name="early_macd" valuePropName="checked" label="C1+ · 空仓时按 MACD 新交叉提前入场"
+                extra="可选实验。均线尚反向，MACD 新交叉后下根开盘提前试一次。后续同向均线交叉时，下根开盘建立虚拟保护，取更紧一侧，不加仓。关闭时只按均线入场，结果与 C1 相同。"><Switch/></Form.Item>}
               {isStageCATR(strategyType) ? <Alert type="info" showIcon message="C-ATR 版 · 按 ATR 动态缩放门槛，仅成本保护或结构止盈后允许重入"
                 description="60分钟均线交叉收盘确认，下一根开盘执行。保本与结构启动门槛按入场冻结 ATR14 倍数计算，大 K 线（相对前收含跳空）门槛按当根 ATR14 倍数动态缩放。仅成本保护或结构止盈离场后，原方向仍有效且快线与 MA144 再次同向交叉，可重入一次。报价单位焦煤 0.5、棕榈油 2、其余 1。"
                 style={{ marginBottom: 14 }} /> : isStageC(strategyType) ? <Alert type="info" showIcon message="C 版 · 仅成本保护或结构止盈后允许重入"

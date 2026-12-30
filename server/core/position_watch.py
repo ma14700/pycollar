@@ -9,10 +9,11 @@ from .constants import FUTURES_MULTIPLIERS
 from .data_loader import fetch_data
 from .market_cache import MarketCache, COLUMNS
 from .synthetic_hour import synthesize_hour, trading_hour_windows
-from .strategy_stage_guard import (guard_update, MA20MA55StageGuardStrategy, MA20MA55StageGuardCStrategy,
+from .strategy_stage_guard import (guard_update, VirtualGuard, MA20MA55StageGuardStrategy, MA20MA55StageGuardCStrategy,
                                    MA20MA55StageGuardC1Strategy, MA20MA55StageGuardC2Strategy)
 
 WATCH_DEFAULTS = {
+    'C1+': MA20MA55StageGuardC1Strategy.params, 'C2+': MA20MA55StageGuardC2Strategy.params,
     'A': MA20MA55StageGuardStrategy.params, 'C': MA20MA55StageGuardCStrategy.params,
     'C1': MA20MA55StageGuardC1Strategy.params, 'C2': MA20MA55StageGuardC2Strategy.params,
 }
@@ -252,7 +253,8 @@ def replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reen
         raise ValueError('开仓前不足145根完整60分钟线，请切换行情源或核对合约')
     if (j < len(bars) and bars.index[j] != first) or (first not in raw.index and now >= first + pd.Timedelta(minutes=5)):
         raise ValueError('找不到开仓时段行情，请核对合约、日期和夜盘所属自然日')
-    atr = float(wilder_atr(bars, 14).iloc[j-1])
+    atrs = wilder_atr(bars, 14)
+    atr = float(atrs.iloc[j-1])
     if not atr > 0:
         raise ValueError('信号 ATR 无效')
     distance = ceil(atr/tick)*tick
@@ -295,6 +297,10 @@ def replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reen
     exit_info = None
     adverse = bars.Low if side > 0 else bars.High
     direction = '多' if side > 0 else '空'
+    virtual = None
+    virtual_time = None
+    actual_level = level
+    virtual_active = False
     for i in range(j, len(bars)+1):
         partial = i == len(bars)
         start = bars.index[i] if not partial else max(first, bars.bar_end.iloc[-1])
@@ -313,6 +319,20 @@ def replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reen
             break
         if exit_info is not None:
             break
+        if strategy in ('C1+', 'C2+') and i > j and main[i-1] == side and virtual is None:
+            following = raw.loc[start:]
+            if following.empty:
+                status = '同向交叉已确认，等待下根开盘叠加保护'
+                break
+            opening = float(following.Open.iloc[0])
+            virtual_time = stamp(following.index[0])
+            virtual = VirtualGuard(side, opening, float(atrs.iloc[i-1]), tick)
+            if virtual.level > level:
+                level, reason, virtual_active = virtual.level, virtual.reason, True
+            events.append(dict(time=virtual_time, action=f'{strategy} 同向交叉 · 双重保护生效',
+                               price=round(side*level, 8), kind='guard', bar_time=virtual_time,
+                               detail=f'虚拟开仓 {opening:g}，信号 ATR14 {atrs.iloc[i-1]:.4f}，'
+                                      f'虚拟保护 {side*virtual.level:g}，原单保护 {side*actual_level:g}。不加仓。'))
         stop = round(side*level, 8)
         if not partial:
             trail.append([stamp(start), stop])
@@ -333,10 +353,10 @@ def replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reen
             part = raw.loc[max(start, cut):]
             hit = part.loc[part.Low <= stop if side > 0 else part.High >= stop].index[0]
             fill = side * min(side*stop, side*float(raw.at[hit,'Open']))
-            exit_info = dict(time=stamp(hit), price=fill, reason=reason)
+            exit_info = dict(time=stamp(hit), price=fill, reason=('虚拟'+reason if virtual_active else reason))
             hit_price = raw.at[hit, 'Low' if side > 0 else 'High']
             mode = '跳空越线，按开盘价' if fill != stop else '按保护价'
-            events.append(dict(time=stamp(hit), action=reason+'触线 · 核对平仓', price=fill,
+            events.append(dict(time=stamp(hit), action=exit_info['reason']+'触线 · 核对平仓', price=fill,
                                detail=f'5分钟线最{bound} {hit_price:g}，触及保护价 {stop:g}，{mode}模拟平仓 {fill:g}。'))
             status = '已触线，等待新交叉'
             if params.reenter_after_stop and not reentered and reason in ('成本保护', '结构止盈'):
@@ -364,11 +384,23 @@ def replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reen
             source_time = stamp(start)
             source = (f'{stamp(start)} 起的60分钟线，前收 {previous:g} → 本收 {row.Close:g}，'
                       f'含跳空 {100*(row.Close-previous)/previous:+.2f}%，取最{bound} {adverse.iloc[i]:g}')
-        best, big, level, change = guard_update(
-            side, price, level, best, big, (row.Open, row.High, row.Low, row.Close),
+        best, big, actual_level, change = guard_update(
+            side, price, actual_level, best, big, (row.Open, row.High, row.Low, row.Close),
             hist[i], hist[i-1], adverse.iloc[i-3:i], previous_close=close.iloc[i-1],
             favorable_price=row.Close if hit_low is None else (hit_high if side > 0 else hit_low),
             trail_activate_pct=params.trail_activate_pct, big_candle_pct=params.big_candle_pct)
+        if virtual:
+            virtual.advance((row.Open, row.High, row.Low, row.Close), hist[i], hist[i-1],
+                            adverse.iloc[i-3:i], previous_close=previous,
+                            trail_activate_pct=params.trail_activate_pct, big_candle_pct=params.big_candle_pct)
+        target = max(actual_level, virtual.level) if virtual else actual_level
+        if target <= level:
+            change = None
+        else:
+            virtual_active = bool(target > actual_level)
+            if virtual_active:
+                change = virtual.reason
+            level = target
         for fraction, label in ((.02, '达到2% · 停止新增MACD保护'), (activation, f'达到{params.trail_activate_pct:g}% · 启动结构跟踪')):
             if before < price*fraction <= best:
                 threshold = price+side*ceil(price*fraction/tick)*tick
@@ -385,7 +417,9 @@ def replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reen
             basis = {'结构止盈': source, '成本保护': '达到保本条件，取开仓价',
                      'MACD保护': f'MACD 反叉，取此前三根60分钟线的最{bound}价'}[change]
             effective = stamp(bars.index[i+1])+' 起' if i+1 < len(bars) else '下一根开盘起'
-            events.append(dict(time=at, action=change+' · 下根生效', price=round(side*level, 8),
+            if virtual_active:
+                basis = f'虚拟开仓 {virtual.entry:g}，虚拟{change}收紧保护'
+            events.append(dict(time=at, action=('虚拟' if virtual_active else '')+change+' · 下根生效', price=round(side*level, 8),
                                kind='trail' if change == '结构止盈' else 'guard', bar_time=stamp(start),
                                source_time=source_time if change == '结构止盈' else None,
                                detail=f'{basis}。保护价 {stop:g} → {side*level:g}，{effective}生效。'))
@@ -404,6 +438,8 @@ def replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reen
         status = '历史信号已出现 · 请核对成交记录'
     last = raw.iloc[-1]
     return dict(status=status, reason=reason, exit=exit_info, stop=round(side*level, 8) if exit_info is None and pending_at is None else None,
+                dual=dict(time=virtual_time, entry=virtual.entry, actual=side*actual_level,
+                          virtual=side*virtual.level, active=virtual_active) if virtual else None,
                 last_protection=round(side*level, 8), reference5=round(price+side*ceil(price*.05/tick)*tick, 8),
                 initial=initial, atr=atr, best=best, events=events, notes=notes, multiplier=FUTURES_MULTIPLIERS[product],
                 last=float(last.Close), updated=stamp(raw.index[-1]+pd.Timedelta(minutes=5)),

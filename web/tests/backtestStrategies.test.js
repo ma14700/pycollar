@@ -111,7 +111,7 @@ import { buildBacktestSaveRequests } from '../src/utils/backtestSave.js';
 
 test('stage guard defaults to one lot, other strategies to two, with editable sizes', () => {
     for (const { value: name } of strategyOptions) {
-        const lots = ['MA20MA55StageGuardCStrategy','MA20MA55StageGuardC1Strategy','MA20MA55StageGuardC2Strategy','MA20MA55StageGuardCATR1Strategy','MA20MA55StageGuardCATR2Strategy','MA20MA55StageGuardStrategy','MA20MA55Dual90Strategy'].includes(name) ? 1 : 2;
+        const lots = ['MA20MA55StageGuardCStrategy','MA20MA55StageGuardC1Strategy','MA20MA55StageGuardC1PlusStrategy','MA20MA55StageGuardC2Strategy','MA20MA55StageGuardCATR1Strategy','MA20MA55StageGuardCATR2Strategy','MA20MA55StageGuardStrategy','MA20MA55Dual90Strategy'].includes(name) ? 1 : 2;
         assert.equal(configuredStrategyValues(name, {}).fixed_size, lots, name);
         assert.equal(buildStrategyParameters(name, {}).fixed_size, lots, name);
         assert.equal(buildStrategyParameters(name, configuredStrategyValues(name, {}, { fixed_size: 4 })).fixed_size, 4, name);
@@ -218,4 +218,13 @@ test('same-symbol different-strategy queue preserves identities, failures and sa
     assert.equal(results.items[1].strategy_name,names[1]);
     const saves=buildBacktestSaveRequests(results);
     assert.deepEqual(saves.map(p=>[p.symbol,p.strategy_name]),[['JM2701',names[0]],['JM2605',names[0]],['JM2605',names[1]]]);
+});
+
+test('C1+ keeps C1 thresholds and allows an explicit early entry experiment', () => {
+    const name = 'MA20MA55StageGuardC1PlusStrategy';
+    const params = buildStrategyParameters(name, configuredStrategyValues(name, {}));
+    assert.equal(params.early_macd, false);
+    assert.equal(params.big_candle_pct, 1.2);
+    assert.equal(params.trail_activate_pct, 3);
+    assert.equal(buildStrategyParameters(name, {early_macd:true}).early_macd, true);
 });

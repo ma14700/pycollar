@@ -1,51 +1,12 @@
 {
   "version": 1,
-  "saved_at": "2026-12-28T17:31:03.941339Z",
+  "saved_at": "2026-12-30T09:41:00.524976Z",
   "holdings": [
-    {
-      "id": "6530a1a1-ff16-4519-b76b-1d86edf5620b",
-      "symbol": "MA2703",
-      "provider": "tqsdk",
-      "strategy": "C1",
-      "side": -1,
-      "lots": 1,
-      "price": 3227.0,
-      "tick": 1.0,
-      "entry_time": "2026-12-28 22:00",
-      "reentered": false,
-      "entry_reason": "外盘下跌"
-    },
-    {
-      "id": "c19c8078-4681-4148-b654-c1ea7e7eb660",
-      "symbol": "SA2705",
-      "provider": "tqsdk",
-      "strategy": "C1",
-      "side": -1,
-      "lots": 3,
-      "price": 1028.0,
-      "tick": 1.0,
-      "entry_time": "2026-12-28 21:00",
-      "reentered": false,
-      "entry_reason": "60分钟macd死叉，持仓主力空单多"
-    },
-    {
-      "id": "874d4cdb-6677-42cc-aa57-cbe3b0fa3590",
-      "symbol": "FU2703",
-      "provider": "tqsdk",
-      "strategy": "C1",
-      "side": -1,
-      "lots": 1,
-      "price": 3655.0,
-      "tick": 1.0,
-      "entry_time": "2026-12-28 21:00",
-      "reentered": false,
-      "entry_reason": ""
-    },
     {
       "id": "477e0957-24b3-49e4-9476-957ad9faf7bc",
       "symbol": "SH2703",
       "provider": "tqsdk",
-      "strategy": "C1",
+      "strategy": "C1+",
       "side": -1,
       "lots": 1,
       "price": 1482.0,
@@ -55,15 +16,28 @@
       "entry_reason": ""
     },
     {
-      "id": "0debb858-deef-401f-b6af-ca52ac408f16",
-      "symbol": "JM2705",
+      "id": "d7dc37bd-45af-4a80-b800-2b49100069ca",
+      "symbol": "MA2703",
       "provider": "tqsdk",
       "strategy": "C1",
       "side": -1,
       "lots": 1,
-      "price": 1378.0,
-      "tick": 0.5,
-      "entry_time": "2026-12-28 09:00",
+      "price": 3212.0,
+      "tick": 1.0,
+      "entry_time": "2026-12-29 22:00",
+      "reentered": false,
+      "entry_reason": ""
+    },
+    {
+      "id": "df03993a-30bd-4e16-9341-7797eb0d9de0",
+      "symbol": "FU2703",
+      "provider": "tqsdk",
+      "strategy": "C1",
+      "side": -1,
+      "lots": 2,
+      "price": 3677.0,
+      "tick": 1.0,
+      "entry_time": "2026-12-29 22:00",
       "reentered": false,
       "entry_reason": ""
     }

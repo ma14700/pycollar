@@ -680,7 +680,7 @@ class WatchRequest(BaseModel):
     local_only: bool = False
     symbol: str = Field(pattern=r'^[A-Z]{1,6}\d{2}(0[1-9]|1[0-2])$')
     provider: Literal['tqsdk','gm','tdx']
-    strategy: Literal['A','C','C1','C2']
+    strategy: Literal['A','C','C1','C1+','C2','C2+']
     entry_time: str = Field(pattern=r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$')
     price: float = Field(gt=0, allow_inf_nan=False)
     tick: float = Field(gt=0, allow_inf_nan=False)

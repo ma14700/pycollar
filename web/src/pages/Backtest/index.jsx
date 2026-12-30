@@ -16,7 +16,7 @@ import DataProviderSelect from '../../components/DataProviderSelect';
 import { applyContractBacktest, normalizeContractMonths, buildBacktestTargets } from '../../utils/contractBacktest';
 import BacktestLoading from '../../components/BacktestLoading';
 import { DEFAULT_INITIAL_CASH, defaultTradingSymbol } from '../../utils/tradingDefaults';
-import { usesStageReentry, STAGE_GUARD, strategyParameterKeys, pickStrategyParameters, configuredStrategyValues, buildStrategyParameters, OPTIMIZABLE_STRATEGIES, requiresFutures60 } from '../../utils/backtestStrategies';
+import { STAGE_PLUS, usesStageReentry, STAGE_GUARD, strategyParameterKeys, pickStrategyParameters, configuredStrategyValues, buildStrategyParameters, OPTIMIZABLE_STRATEGIES, requiresFutures60 } from '../../utils/backtestStrategies';
 
 import StrategyConfigFields from './StrategyConfigFields';
 import BacktestContractFields from './BacktestContractFields';
@@ -45,7 +45,7 @@ const BacktestPage = () => {
     dayjs('2025-01-01'),
     dayjs(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' })),
   ]);
-  const [strategyType, setStrategyType] = useState(savedStrategyType || 'MA20MA55CrossoverStrategy');
+  const [strategyType, setStrategyType] = useState(savedStrategyType || STAGE_PLUS);
   const [quoteInfo, setQuoteInfo] = useState(null);
   const quoteController = useRef(null);
   const initialDraft = useRef(savedFormValues);
@@ -123,7 +123,8 @@ const BacktestPage = () => {
         Object.assign(initialValues, restoreBacktestContracts(initialValues, marketType, defaultDateRange));
         form.setFieldsValue(initialValues);
     } else {
-        form.setFieldsValue({ market_type: 'futures', period: '60' });
+        form.setFieldsValue({ ...configuredStrategyValues(STAGE_PLUS, {}, {}),
+          market_type: 'futures', period: '60' });
     }
     const fetchData = async () => {
       try {

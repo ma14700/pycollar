@@ -14,6 +14,7 @@ export const strategyNameMap = {
   'MA55MA144ShortOnlyStrategy': '55/144双均线交叉（只做空）',
   'MA20MA55PointExitStrategy': '20/55双均线交叉(多空平仓点数)',
   'MA20MA55Dual90Strategy': '20/55双周期90%过滤（分阶段保护＋MA144补入）',
+  'MA20MA55StageGuardC1PlusStrategy': 'C1+ · 20/55 双重保护（3% 启动 · 含跳空 1.2% · MA144 重入）',
   'MA20MA55StageGuardC1Strategy': 'C1 · 20/55 分阶段保护（3% 启动 · 含跳空 1.2% · MA144 重入）',
   'MA20MA55StageGuardC2Strategy': 'C2 · 20/55 分阶段保护（3% 启动 · 含跳空 1.4% · MA144 重入）',
   'MA20MA55StageGuardCATR1Strategy': 'C-ATR1 · 20/55 分阶段保护（1.0/3A/5A/2A · 含跳空 · MA144 重入）',

@@ -78,6 +78,10 @@ class SignalDelayBroker(bt.brokers.BackBroker):
             self.pending.appendleft(child)
 
     def _try_exec_stop(self, order, popen, phigh, plow, pcreated, pclose):
+        virtual_atr = order.info.pop('virtual_atr', None)
+        if virtual_atr is not None:
+            order.owner.attach_virtual(order, popen, virtual_atr)
+            pcreated = order.created.price
         if order.info.get('fixed_cross_protection'):
             exit_fill = order.owner.fixed_cross_exit()
             if exit_fill is None:

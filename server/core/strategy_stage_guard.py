@@ -27,6 +27,22 @@ def guard_update(side, entry, level, best, big, candle, hist, prev_hist, previou
     return best, big, max(level, target), reason if target > level else None
 
 
+class VirtualGuard:
+    """Independent C1 state from the first open following a same-side cross."""
+    def __init__(self, side, opening, atr, tick, multiple=1.):
+        self.side, self.entry = side, opening
+        self.level = round(side * opening - ceil(atr * multiple / tick) * tick, 8)
+        self.best, self.big = 0., float('-inf')
+        self.reason = '初始止损'
+
+    def advance(self, *args, **kwargs):
+        self.best, self.big, self.level, change = guard_update(
+            self.side, self.entry, self.level, self.best, self.big, *args, **kwargs)
+        if change:
+            self.reason = change
+        return change
+
+
 class MA20MA55StageGuardStrategy(BaseStrategy):
     """60分钟双均线分阶段保护。可选任一保护离场后 MA20/144 同向交叉重入一次。
 
@@ -81,6 +97,8 @@ class MA20MA55StageGuardStrategy(BaseStrategy):
         dif = c.ewm(span=12, adjust=False).mean() - c.ewm(span=26, adjust=False).mean()
         self.hist = (dif - dif.ewm(span=9, adjust=False).mean()).values
         self.guard = None
+        self.virtual = None
+        self.early_attempted = False
 
     def install_rr_protection(self, order):
         # Called by SignalDelayBroker after the actual opening/reversal fill.
@@ -88,6 +106,7 @@ class MA20MA55StageGuardStrategy(BaseStrategy):
         tick = self.p.price_tick
         distance = ceil(order.info['signal_atr'] * self.p.sl_atr / tick) * tick
         self.best = 0
+        self.virtual = None
         self.big = float('-inf')
         self._protect(side, side * order.executed.price - distance, '初始止损', initial=True)
         return [self.guard]
@@ -143,11 +162,13 @@ class MA20MA55StageGuardStrategy(BaseStrategy):
         i = len(self.data) - 1
         if i < max(self.p.atr_period - 1, 3):
             return
-        if self.cross[0] or (not self.position and self._retry_signal(i)):
+        same_cross = self.cross[0] * self.position.size > 0 and hasattr(self.p, 'early_macd')
+        if (self.cross[0] and not same_cross) or (not self.position and self._retry_signal(i)):
             self._cancel_guard()
             if self.cross[0]:
                 side = 1 if self.cross[0] > 0 else -1
                 self.retried = False
+                self.early_attempted = False
             else:
                 side = self.retry_side
                 self.retried = True
@@ -156,6 +177,13 @@ class MA20MA55StageGuardStrategy(BaseStrategy):
             self.order = self._enter_side(side, i)
             return
         if not self.position:
+            if (getattr(self.p, 'early_macd', False) and not self.retry_side
+                    and not self.retried and not self.early_attempted):
+                side = 1 if self.hist[i] > 0 else -1
+                if (side*self.hist[i] > 0 >= side*self.hist[i-1]
+                        and side*(self.fast[0]-self.slow[0]) < 0):
+                    self.early_attempted = True
+                    self.order = self._enter_side(side, i)
             return
 
         # Sign-adjust prices so a tighter stop always means a larger value.
@@ -172,8 +200,18 @@ class MA20MA55StageGuardStrategy(BaseStrategy):
             self.hist[i], self.hist[i-1], (adverse[-k] for k in (1, 2, 3)),
             *thresholds,
             previous_close=self.data.close[-1] if self.p.include_gap else None)
+        if self.virtual:
+            self.virtual.advance((self.data.open[0], high[0], low[0], self.data.close[0]),
+                                 self.hist[i], self.hist[i-1], (adverse[-k] for k in (1, 2, 3)),
+                                 *thresholds, previous_close=self.data.close[-1])
+            if self.virtual.level > target:
+                target, reason = self.virtual.level, self.virtual.reason
         if target > self.level:
             self._protect(side, target, reason)
+        if same_cross and self.guard.exectype == bt.Order.Stop:
+            self.retried = False
+            self.early_attempted = False
+            self.guard.addinfo(virtual_atr=self.atr_values[i])
 
     def _enter_side(self, side, i):
         return self.order_target_size(target=side * self.p.fixed_size,
@@ -194,6 +232,20 @@ class MA20MA55StageGuardCStrategy(MA20MA55StageGuardStrategy):
 class MA20MA55StageGuardC1Strategy(MA20MA55StageGuardCStrategy):
     """C1 含跳空，浮盈 3% 启动，前收至本收同向涨跌幅 1.2%。"""
     params = (('trail_activate_pct', 3.), ('big_candle_pct', 1.2), ('include_gap', True))
+
+
+class MA20MA55StageGuardC1PlusStrategy(MA20MA55StageGuardC1Strategy):
+    """C1+ attaches a virtual guard without placing another entry order."""
+    params = (('early_macd', False),)
+
+    def attach_virtual(self, order, opening, atr):
+        side = 1 if order.issell() else -1
+        self.virtual = VirtualGuard(side, opening, atr, self.p.price_tick, self.p.sl_atr)
+        if self.virtual.level > self.level:
+            self.level = self.virtual.level
+            order.created.price = side*self.level
+            order.addinfo(guard_reason=self.virtual.reason)
+        self.log(f'C1+ 虚拟开仓 {opening:g}，有效保护 {side*self.level:g}')
 
 
 class MA20MA55StageGuardC2Strategy(MA20MA55StageGuardCStrategy):
@@ -292,6 +344,6 @@ class MA20MA55Dual90Strategy(MA20MA55StageGuardCStrategy):
 
 
 STAGE_C_STRATEGIES = frozenset(cls.__name__ for cls in (
-    MA20MA55StageGuardCStrategy, MA20MA55StageGuardC1Strategy, MA20MA55StageGuardC2Strategy,
+    MA20MA55StageGuardCStrategy, MA20MA55StageGuardC1Strategy, MA20MA55StageGuardC1PlusStrategy, MA20MA55StageGuardC2Strategy,
     MA20MA55StageGuardCATRStrategy, MA20MA55StageGuardCATR1Strategy, MA20MA55StageGuardCATR2Strategy,
 ))

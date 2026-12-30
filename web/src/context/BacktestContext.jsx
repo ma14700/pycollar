@@ -1,3 +1,4 @@
+import { STAGE_PLUS } from '../utils/stageNames.js';
 import React, { createContext, useState, useContext, useEffect, useSyncExternalStore } from 'react';
 import axios from '../utils/api.js';
 import { message } from 'antd';
@@ -23,8 +24,8 @@ export const BacktestProvider = ({ children }) => {
   const taskState = useSyncExternalStore(task.subscribe, task.getSnapshot);
   const [symbols, setSymbols] = useState([]);
   const [savedFormValues, setSavedFormValues] = useState(null);
-  const [savedStrategyType, setSavedStrategyType] = useState('MA20MA55CrossoverStrategy');
-  const [selectedStrategies, setSelectedStrategies] = useState(['MA20MA55CrossoverStrategy']);
+  const [savedStrategyType, setSavedStrategyType] = useState(STAGE_PLUS);
+  const [selectedStrategies, setSelectedStrategies] = useState([STAGE_PLUS]);
   const [strategyConfigs, setStrategyConfigs] = useState({});
   const [autoOptimize, setAutoOptimize] = useState(false);
   const [currentParams, setCurrentParams] = useState(null);

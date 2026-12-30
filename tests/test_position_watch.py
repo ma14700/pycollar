@@ -22,6 +22,59 @@ class PositionWatchTest(unittest.TestCase):
         return replay(self.raw,'JM2605','tqsdk',self.entry,100.,side,1,strategy,.5,False,
                       pd.Timestamp('2026-03-06 '+time))
 
+    def test_plus_uses_next_open_never_loosens_and_handles_partial_hour(self):
+        from server.core.synthetic_hour import synthesize_hour
+        now = pd.Timestamp('2026-03-06 10:05')
+        bars = synthesize_hour(self.raw, 'JM2605', now=now)
+        bars.iloc[-21:-1,bars.columns.get_loc('Close')] = 99.99
+        bars.loc[self.entry,['High','Close']] = [103,102]
+        self.raw.loc['2026-03-06 10:00'] = [104,104,103,104]
+        def run(version='C1+'):
+            return replay(self.raw,'JM2605','tqsdk',self.entry,100.,1,1,version,.5,False,now,bars)
+        result = run()
+        self.assertEqual(run('C2+')['stop'],102.5)
+        self.assertEqual(result['dual']['actual'],100)
+        self.assertEqual(result['dual']['entry'],104)
+        self.assertEqual(result['stop'],102.5)
+        self.assertEqual(result['best'],3)
+        self.raw.loc['2026-03-06 10:00'] = [101,101,100.5,101]
+        result = run()
+        self.assertEqual(result['stop'],100)
+        self.assertFalse(result['dual']['active'])
+        self.assertEqual(run('C2+')['stop'],100)
+
+    def test_c2_plus_filters_13_per_mille_on_both_legs(self):
+        from server.core.synthetic_hour import synthesize_hour
+        now = pd.Timestamp('2026-03-06 11:15')
+        bars = synthesize_hour(self.raw, 'JM2605', now=now)
+        bars.iloc[-22:-2,bars.columns.get_loc('Close')] = 100.01
+        bars.loc[self.entry,['Low','Close']] = [97,98]
+        bars.loc['2026-03-06 10:00',['Open','High','Low','Close']] = [98,98.5,94,96.7]
+        self.raw.loc['2026-03-06 10:00'] = [98,98.5,94,96.7]
+        def run(version):
+            return replay(self.raw,'JM2605','tqsdk',self.entry,100.,-1,1,version,.5,False,now,bars)
+        self.assertEqual(run('C1+')['dual']['actual'],98.5)
+        result = run('C2+')
+        self.assertEqual(result['big_candle_pct'],1.4)
+        self.assertEqual(result['dual']['actual'],100)
+        self.assertEqual(result['stop'],98)
+        self.assertTrue(any(e['action'].startswith('C2+') for e in result['events']))
+        self.assertIsNone(run('C2')['dual'])
+        bars.loc['2026-03-06 10:00','Close'] = 96.5
+        self.assertEqual(run('C2+')['dual']['actual'],98.5)
+
+    def test_plus_structural_protection_serializes_after_virtual_entry(self):
+        from fastapi.encoders import jsonable_encoder
+        from server.core.synthetic_hour import synthesize_hour
+        now = pd.Timestamp('2026-03-06 11:15')
+        bars = synthesize_hour(self.raw, 'JM2605', now=now)
+        bars.iloc[-22:-2,bars.columns.get_loc('Close')] = 100.01
+        bars.loc[self.entry,['Low','Close']] = [97,98]
+        bars.loc['2026-03-06 10:00',['Open','High','Low','Close']] = [96,96,92,93]
+        result = replay(self.raw,'JM2605','tqsdk',self.entry,100.,-1,1,'C1+',.5,False,now,bars)
+        self.assertIs(jsonable_encoder(result)['dual']['active'], False)
+        self.assertEqual(result['last_protection'],96)
+
     def test_live_fill_cannot_use_earlier_sa_stop(self):
         from server.core.synthetic_hour import synthesize_hour
         self.raw.loc[self.entry:] = [1027,1029,1026,1027]

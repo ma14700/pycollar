@@ -12,6 +12,28 @@ NAME = 'MA20MA55StageGuardStrategy'
 
 
 class StageGuardTest(unittest.TestCase):
+    def test_virtual_guard_fills_on_confirmation_open_bar_without_adding(self):
+        for short in (False, True):
+            closes = [110]*135 + list(range(109,94,-1)) + list(range(96,122))
+            rows = [(c,c+.5,c-.5,c) for c in closes]
+            rows[171] = (117,117,114,115)
+            if short:
+                rows = [(200-o,200-l,200-h,200-c) for o,h,l,c in rows]
+            frame = pd.DataFrame(rows, columns=['Open','High','Low','Close'],
+                                 index=pd.date_range('2025-01-01', periods=len(rows), freq='h'))
+            frame['Volume'] = 1000
+            with patch.object(engine, 'fetch_data', return_value=frame):
+                def run(version, **params):
+                    return engine.BacktestEngine().run(
+                        'JM0','60',dict(print_log=False, **params),
+                        strategy_name='MA20MA55StageGuard'+version+'Strategy',data_provider='tqsdk')['trades']
+                self.assertEqual(run('C1'), run('C1Plus'))
+                trades = run('C1Plus',early_macd=True)
+            self.assertEqual(len(trades), 2)
+            self.assertEqual(trades[0]['price'], 99 if short else 101)
+            self.assertEqual(trades[1]['date'], str(frame.index[171]))
+            self.assertEqual(trades[1]['price'], 84.5 if short else 115.5)
+
     def test_gap_reference_changes_only_structural_trigger(self):
         for side, entry, prior, candle, stop in (
             (1, 1344, 1395, (1406.5, 1428, 1405, 1424), 1405),

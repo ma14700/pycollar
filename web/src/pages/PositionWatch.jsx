@@ -25,13 +25,15 @@ const format = 'YYYY-MM-DD HH:mm';
 const fmt = n => n == null ? '—' : Number(n.toFixed(2)).toLocaleString('zh-CN', {useGrouping:false});
 const providers = [{value:'tqsdk',label:'天勤'}, {value:'gm',label:'掘金'}, {value:'tdx',label:'通达信'}];
 const watchStrategies = [
+  {value:'C1+',label:'C1+ · 双重保护 · 3% 启动 · 1.2%'},
+  {value:'C2+',label:'C2+ · 双重保护 · 3% 启动 · 1.4%'},
   {value:'C1',label:'C1 · 3% 启动 · 含跳空 1.2%'},
   {value:'C2',label:'C2 · 3% 启动 · 含跳空 1.4%'},
   {value:'C',label:'C 旧版 · 5% 启动 · 含跳空 1.5%'},
   {value:'A',label:'A 不重入 · 5% 启动 · 含跳空 1.5%'}
 ];
-const canReenter = strategy => ['C','C1','C2'].includes(strategy);
-const defaults = {provider:'tqsdk',product:'JM0',strategy:'C1',lots:1,tick:0.5,side:1,reentered:false};
+const canReenter = strategy => ['C','C1','C1+','C2','C2+'].includes(strategy);
+const defaults = {provider:'tqsdk',product:'JM0',strategy:'C1+',lots:1,tick:0.5,side:1,reentered:false};
 const fallback = ['JM0','FU0','A0','MA0','SH0','AG0','P0','M0'].map(code=>({code,name:code}));
 const title = p => [p.symbol,p.side===1?'多':'空',p.lots+'手',p.strategy+'版',p.entry_time].join(' · ');
 
@@ -252,7 +254,7 @@ function PracticeReview({row}){
     <Col xs={24} lg={8}>
       <WatchDaily ref={dailyRef} info={info} initialTime={range[1]}/>
       <Card size="small" title="保护价路径">
-        {outcome.events.filter(e=>e.action.includes('初始止损')||e.action.includes('下根生效')).map(e=>
+        {outcome.events.filter(e=>e.action==='开仓 · 初始止损'||e.action.includes('双重保护生效')||e.action.includes('下根生效')).map(e=>
           <div key={e.time+e.action}>{e.time.slice(5)} · {e.action.split(' · ')[0]} <b>{e.price}</b></div>)}
       </Card>
     </Col>
@@ -266,8 +268,10 @@ function Result({data,p}){
   const moving=data.reason==='结构止盈';
   const protection=data.last_protection??data.stop??data.stops.at(-1)?.[1];
   const started=data.best>=p.price*(data.trail_activate_pct/100);
-  const steps=data.events.filter(e=>e.action.includes('下根生效')||e.action.includes('初始止损'));
+  const steps=data.events.filter(e=>e.action.includes('下根生效')||e.action==='开仓 · 初始止损'||e.action.includes('双重保护生效'));
   return <>
+    {['C1+','C2+'].includes(p.strategy)&&<Alert type="info" showIcon message={p.strategy+(data.dual?' 双重保护 · '+(data.dual.active?'虚拟单更紧':'原单优先'):' · 原单保护')}
+      description={data.dual?data.dual.time+' 虚拟开仓 '+fmt(data.dual.entry)+'，原单保护 '+fmt(data.dual.actual)+'，虚拟保护 '+fmt(data.dual.virtual)+'。未加仓。':'持仓后若出现同向 MA20/55 新交叉，下根开盘叠加虚拟保护，只收紧，不加仓。'}/>}
     {data.estimated_fill&&<Alert showIcon type="info"
       message={`估算成交区间 ${data.estimated_fill.start.slice(11)}–${data.estimated_fill.end.slice(11)} · 已按此跟踪`}
       description={`所选小时内首次出现 ${p.price}。该段只计算成交价至收盘价的变化，无法判断影线先后。可编辑记录填写实际成交分钟。`}/>}
@@ -424,7 +428,7 @@ function Tracker({config,record,save,practice,book,saving,setSaving,remember,liv
       if(side)setReason('');
       if(live){
         dailyRef.current?.observe(b[0]);
-        change({entry_time:b[0],price:b[1],id:undefined,reentered:false,...(side?{lots:1,entry_reason:''}:{})});
+        change({entry_time:b[0],price:b[1],id:undefined,reentered:false,...(side?{lots:1,strategy:defaults.strategy,entry_reason:''}:{})});
         return;
       }
       dailyRef.current?.observe(b[0],true);
@@ -458,7 +462,7 @@ function Tracker({config,record,save,practice,book,saving,setSaving,remember,liv
         <Card size="small" title={live&&!side&&p.entry_time?'新增持仓 · '+symbol:p.entry_time||'请在左图选择 K 线'} extra={side?<Tag color={side===1?'red':'green'}>{side===1?'多单':'空单'}</Tag>:null}>
           <Space direction="vertical" style={{width:'100%'}} size={12}>
             {live&&record&&side?<><b>{title(p)} · 开仓价 {p.price}</b>
-              <div style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}><b>开仓理由　</b>{p.entry_reason?.trim()||'未填写'}</div>
+              <div style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}><b>开仓理由 </b>{p.entry_reason?.trim()||'未填写'}</div>
               {data?<Result data={data} p={p}/>:replaying?'正在计算保护价…':replayError?'请核对上方提示，可通过「编辑记录」修正成交信息。':'等待持仓行情'}
             </>:live&&!p.entry_time?<><Typography.Text>点击左侧 K 线，自动带入时间和开盘价。</Typography.Text>
               <Button onClick={()=>addPosition()}>手动录入</Button></>:<>
