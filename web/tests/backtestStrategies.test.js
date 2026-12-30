@@ -111,7 +111,7 @@ import { buildBacktestSaveRequests } from '../src/utils/backtestSave.js';
 
 test('stage guard defaults to one lot, other strategies to two, with editable sizes', () => {
     for (const { value: name } of strategyOptions) {
-        const lots = ['MA20MA55StageGuardCStrategy','MA20MA55StageGuardC1Strategy','MA20MA55StageGuardC1PlusStrategy','MA20MA55StageGuardC2Strategy','MA20MA55StageGuardCATR1Strategy','MA20MA55StageGuardCATR2Strategy','MA20MA55StageGuardStrategy','MA20MA55Dual90Strategy'].includes(name) ? 1 : 2;
+        const lots = ['MA20MA55StageGuardCStrategy','MA20MA55StageGuardC1Strategy','MA20MA55StageGuardC1PlusStrategy','MA20MA55StageGuardC2Strategy','MA20MA55StageGuardCATR1Strategy','MA20MA55StageGuardCATR2Strategy','MA20MA55StageGuardCATRBalancedStrategy','MA20MA55StageGuardStrategy','MA20MA55Dual90Strategy'].includes(name) ? 1 : 2;
         assert.equal(configuredStrategyValues(name, {}).fixed_size, lots, name);
         assert.equal(buildStrategyParameters(name, {}).fixed_size, lots, name);
         assert.equal(buildStrategyParameters(name, configuredStrategyValues(name, {}, { fixed_size: 4 })).fixed_size, 4, name);
@@ -119,21 +119,22 @@ test('stage guard defaults to one lot, other strategies to two, with editable si
 });
 
 test('C-ATR presets expose ATR-scaled defaults and validate thresholds', () => {
-    for (const [name, sl] of [
-        ['MA20MA55StageGuardCATR1Strategy', 1],
-        ['MA20MA55StageGuardCATR2Strategy', 1.25],
+    for (const [name, sl, guard, big] of [
+        ['MA20MA55StageGuardCATR1Strategy', 1, 3, 2],
+        ['MA20MA55StageGuardCATR2Strategy', 1.25, 3, 2],
+        ['MA20MA55StageGuardCATRBalancedStrategy', 1, 2, 1.5],
     ]) {
         const defaults = defaultStrategyParameters(name);
         assert.equal(defaults.sl_atr, sl);
-        assert.equal(defaults.guard_atr, 3);
+        assert.equal(defaults.guard_atr, guard);
         assert.equal(defaults.trail_atr, 5);
-        assert.equal(defaults.big_atr, 2);
+        assert.equal(defaults.big_atr, big);
         assert.equal(defaults.reenter_after_stop, true);
         const built = buildStrategyParameters(name, defaults);
         assert.equal(built.sl_atr, sl);
-        assert.equal(built.guard_atr, 3);
+        assert.equal(built.guard_atr, guard);
         assert.equal(built.trail_atr, 5);
-        assert.equal(built.big_atr, 2);
+        assert.equal(built.big_atr, big);
         assert.equal(built.fixed_size, 1);
         assert.throws(() => buildStrategyParameters(name, { ...defaults, guard_atr: 5, trail_atr: 5 }));
         assert.throws(() => buildStrategyParameters(name, { ...defaults, big_atr: 0 }));

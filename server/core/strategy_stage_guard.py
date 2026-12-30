@@ -308,6 +308,11 @@ class MA20MA55StageGuardCATR2Strategy(MA20MA55StageGuardCATRStrategy):
     params = (('sl_atr', 1.25), ('guard_atr', 3.0), ('trail_atr', 5.0), ('big_atr', 2.0), ('include_gap', True))
 
 
+class MA20MA55StageGuardCATRBalancedStrategy(MA20MA55StageGuardCATRStrategy):
+    '''C-ATR 均衡版，信号 ATR 止损 1 倍、保本 2 倍、启动 5 倍，大 K 线按当根 ATR 的 1.5 倍。'''
+    params = (('sl_atr', 1.0), ('guard_atr', 2.0), ('trail_atr', 5.0), ('big_atr', 1.5), ('include_gap', True))
+
+
 class MA20MA55Dual90Strategy(MA20MA55StageGuardCStrategy):
     """日线 MA55 方向过滤，双周期强收盘例外，MA144 补入。"""
     params = (('include_gap', False),)
@@ -346,4 +351,5 @@ class MA20MA55Dual90Strategy(MA20MA55StageGuardCStrategy):
 STAGE_C_STRATEGIES = frozenset(cls.__name__ for cls in (
     MA20MA55StageGuardCStrategy, MA20MA55StageGuardC1Strategy, MA20MA55StageGuardC1PlusStrategy, MA20MA55StageGuardC2Strategy,
     MA20MA55StageGuardCATRStrategy, MA20MA55StageGuardCATR1Strategy, MA20MA55StageGuardCATR2Strategy,
+    MA20MA55StageGuardCATRBalancedStrategy,
 ))

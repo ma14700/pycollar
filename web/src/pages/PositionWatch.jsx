@@ -27,12 +27,13 @@ const providers = [{value:'tqsdk',label:'天勤'}, {value:'gm',label:'掘金'}, 
 const watchStrategies = [
   {value:'C1+',label:'C1+ · 双重保护 · 3% 启动 · 1.2%'},
   {value:'C2+',label:'C2+ · 双重保护 · 3% 启动 · 1.4%'},
+  {value:'C-ATR均衡',label:'C-ATR 均衡版 · 1 / 2 / 5 / 1.5 ATR'},
   {value:'C1',label:'C1 · 3% 启动 · 含跳空 1.2%'},
   {value:'C2',label:'C2 · 3% 启动 · 含跳空 1.4%'},
   {value:'C',label:'C 旧版 · 5% 启动 · 含跳空 1.5%'},
   {value:'A',label:'A 不重入 · 5% 启动 · 含跳空 1.5%'}
 ];
-const canReenter = strategy => ['C','C1','C1+','C2','C2+'].includes(strategy);
+const canReenter = strategy => ['C','C1','C1+','C2','C2+','C-ATR均衡'].includes(strategy);
 const defaults = {provider:'tqsdk',product:'JM0',strategy:'C1+',lots:1,tick:0.5,side:1,reentered:false};
 const fallback = ['JM0','FU0','A0','MA0','SH0','AG0','P0','M0'].map(code=>({code,name:code}));
 const title = p => [p.symbol,p.side===1?'多':'空',p.lots+'手',p.strategy+'版',p.entry_time].join(' · ');
@@ -267,6 +268,8 @@ function Result({data,p}){
   const amount=x=>fmt((x-p.price)*p.side*p.lots*data.multiplier);
   const moving=data.reason==='结构止盈';
   const protection=data.last_protection??data.stop??data.stops.at(-1)?.[1];
+  const trailLabel=data.trail_label??data.trail_activate_pct+'%';
+  const bigLabel=data.big_label??data.big_candle_pct+'%';
   const started=data.best>=p.price*(data.trail_activate_pct/100);
   const steps=data.events.filter(e=>e.action.includes('下根生效')||e.action==='开仓 · 初始止损'||e.action.includes('双重保护生效'));
   return <>
@@ -281,17 +284,17 @@ function Result({data,p}){
     <Row gutter={[10,12]} style={{marginTop:12}}>
       {[[exit?'最后保护价':'有效止损价',protection],
         ['移动止盈价',moving?protection:started?'等待收紧':'未启动'],
-        ['初始止损',data.initial],['信号 ATR14',fmt(data.atr)],['2% 保本触发',data.guard],[data.trail_activate_pct+'% 跟踪触发价（非止损价）',data.trail],
-        ...(data.trail_activate_pct!==5?[['5% 参考价（不触发）',data.reference5]]:[]),
-        ['大K线门槛（含跳空）',data.big_candle_pct+'%'],['最高浮盈幅度（已确认）',fmt(data.best/p.price*100)+'%'],
+        ['初始止损',data.initial],['信号 ATR14',fmt(data.atr)],[(data.guard_label??'2%')+' 保本触发',data.guard],[trailLabel+' 跟踪触发价（非止损价）',data.trail],
+        ...(data.big_candle_pct!=null&&data.trail_activate_pct!==5?[['5% 参考价（不触发）',data.reference5]]:[]),
+        ['大K线门槛（含跳空）',bigLabel],['最高浮盈幅度（已确认）',fmt(data.best/p.price*100)+'%'],
         ['最近5分钟收盘',data.last],[exit?'参考盈亏（元）':'参考浮盈亏（元）',amount(exit?.price??data.last)]].map(([label,x])=>
         <Col span={12} key={label}><Statistic title={label} value={x??'—'} groupSeparator="" valueStyle={{fontSize:19}}/></Col>)}
     </Row>
     <Typography.Paragraph type="secondary" style={{marginTop:12,marginBottom:0}}>
       {exit&&<>{data.status}<br/></>}
       {started
-        ? '已达'+data.trail_activate_pct+'%，按前收至本收同向涨跌幅 ≥ '+data.big_candle_pct+'% 推进保护（含跳空）。'
-        : data.trail_activate_pct+'% 是启动门槛，无固定止盈价。'}
+        ? '已达'+trailLabel+'，按前收至本收同向变动 ≥ '+bigLabel+' 推进保护（含跳空）。'
+        : trailLabel+' 是启动门槛，无固定止盈价。'}
     </Typography.Paragraph>
     <div style={{marginTop:10}}>保护价路径 <strong>{steps.map(e=>fmt(e.price)).join(' → ')}</strong></div>
     {steps.length>1&&<Typography.Text type="secondary">{steps.at(-1).detail}</Typography.Text>}

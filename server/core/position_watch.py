@@ -10,10 +10,12 @@ from .data_loader import fetch_data
 from .market_cache import MarketCache, COLUMNS
 from .synthetic_hour import synthesize_hour, trading_hour_windows
 from .strategy_stage_guard import (guard_update, VirtualGuard, MA20MA55StageGuardStrategy, MA20MA55StageGuardCStrategy,
-                                   MA20MA55StageGuardC1Strategy, MA20MA55StageGuardC2Strategy)
+                                   MA20MA55StageGuardC1Strategy, MA20MA55StageGuardC2Strategy,
+                                   MA20MA55StageGuardCATRBalancedStrategy)
 
 WATCH_DEFAULTS = {
     'C1+': MA20MA55StageGuardC1Strategy.params, 'C2+': MA20MA55StageGuardC2Strategy.params,
+    'C-ATR均衡': MA20MA55StageGuardCATRBalancedStrategy.params,
     'A': MA20MA55StageGuardStrategy.params, 'C': MA20MA55StageGuardCStrategy.params,
     'C1': MA20MA55StageGuardC1Strategy.params, 'C2': MA20MA55StageGuardC2Strategy.params,
 }
@@ -234,7 +236,7 @@ def watch_position(symbol, provider, entry_time, price, side, lots, strategy, ti
 
 def replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reentered, now, bars=None, *, estimated=False):
     params = WATCH_DEFAULTS[strategy]
-    activation = params.trail_activate_pct / 100
+    scaled = hasattr(params, "guard_atr")
     product = symbol.rstrip('0123456789')
     if product not in FUTURES_MULTIPLIERS:
         raise ValueError('未知合约乘数，请核对品种')
@@ -253,11 +255,17 @@ def replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reen
         raise ValueError('开仓前不足145根完整60分钟线，请切换行情源或核对合约')
     if (j < len(bars) and bars.index[j] != first) or (first not in raw.index and now >= first + pd.Timedelta(minutes=5)):
         raise ValueError('找不到开仓时段行情，请核对合约、日期和夜盘所属自然日')
-    atrs = wilder_atr(bars, 14)
-    atr = float(atrs.iloc[j-1])
+    atr_series = wilder_atr(bars, params.atr_period)
+    atr = float(atr_series.iloc[j-1])
     if not atr > 0:
         raise ValueError('信号 ATR 无效')
-    distance = ceil(atr/tick)*tick
+    distance = ceil(params.sl_atr*atr/tick)*tick
+    guard_pct = params.guard_atr * atr / price * 100 if scaled else params.guard_pct
+    trail_pct = params.trail_atr * atr / price * 100 if scaled else params.trail_activate_pct
+    guard_fraction, activation = guard_pct / 100, trail_pct / 100
+    guard_label = f'{params.guard_atr:g} ATR' if scaled else f'{guard_pct:g}%'
+    trail_label = f'{params.trail_atr:g} ATR' if scaled else f'{trail_pct:g}%'
+    big_label = f'{params.big_atr:g} × 当根ATR' if scaled else f'{params.big_candle_pct:g}%'
     initial = round(price-side*distance, 8)
     level, best, big = side*initial, 0., float('-inf')
     close = bars.Close
@@ -326,12 +334,12 @@ def replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reen
                 break
             opening = float(following.Open.iloc[0])
             virtual_time = stamp(following.index[0])
-            virtual = VirtualGuard(side, opening, float(atrs.iloc[i-1]), tick)
+            virtual = VirtualGuard(side, opening, float(atr_series.iloc[i-1]), tick)
             if virtual.level > level:
                 level, reason, virtual_active = virtual.level, virtual.reason, True
             events.append(dict(time=virtual_time, action=f'{strategy} 同向交叉 · 双重保护生效',
                                price=round(side*level, 8), kind='guard', bar_time=virtual_time,
-                               detail=f'虚拟开仓 {opening:g}，信号 ATR14 {atrs.iloc[i-1]:.4f}，'
+                               detail=f'虚拟开仓 {opening:g}，信号 ATR14 {atr_series.iloc[i-1]:.4f}，'
                                       f'虚拟保护 {side*virtual.level:g}，原单保护 {side*actual_level:g}。不加仓。'))
         stop = round(side*level, 8)
         if not partial:
@@ -379,7 +387,8 @@ def replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reen
         row = bars.iloc[i]
         before = best
         previous = close.iloc[i-1]
-        qualified = side*(row.Close-previous) >= previous*(params.big_candle_pct/100)
+        big_pct = params.big_atr * atr_series.iloc[i] / previous * 100 if scaled else params.big_candle_pct
+        qualified = side*(row.Close-previous) >= previous*(big_pct/100)
         if qualified:
             source_time = stamp(start)
             source = (f'{stamp(start)} 起的60分钟线，前收 {previous:g} → 本收 {row.Close:g}，'
@@ -388,7 +397,7 @@ def replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reen
             side, price, actual_level, best, big, (row.Open, row.High, row.Low, row.Close),
             hist[i], hist[i-1], adverse.iloc[i-3:i], previous_close=close.iloc[i-1],
             favorable_price=row.Close if hit_low is None else (hit_high if side > 0 else hit_low),
-            trail_activate_pct=params.trail_activate_pct, big_candle_pct=params.big_candle_pct)
+            guard_pct=guard_pct, trail_activate_pct=trail_pct, big_candle_pct=big_pct)
         if virtual:
             virtual.advance((row.Open, row.High, row.Low, row.Close), hist[i], hist[i-1],
                             adverse.iloc[i-3:i], previous_close=previous,
@@ -401,7 +410,7 @@ def replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reen
             if virtual_active:
                 change = virtual.reason
             level = target
-        for fraction, label in ((.02, '达到2% · 停止新增MACD保护'), (activation, f'达到{params.trail_activate_pct:g}% · 启动结构跟踪')):
+        for fraction, label in ((guard_fraction, f'达到{guard_label} · 停止新增MACD保护'), (activation, f'达到{trail_label} · 启动结构跟踪')):
             if before < price*fraction <= best:
                 threshold = price+side*ceil(price*fraction/tick)*tick
                 detail = f'触发价 {threshold:g}，持仓最有利价 {price+side*best:g}，浮盈 {best/price:.2%}。'
@@ -444,8 +453,9 @@ def replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reen
                 initial=initial, atr=atr, best=best, events=events, notes=notes, multiplier=FUTURES_MULTIPLIERS[product],
                 last=float(last.Close), updated=stamp(raw.index[-1]+pd.Timedelta(minutes=5)),
                 confirmed=stamp(bars.bar_end.iloc[-1]), signal=stamp(bars.bar_end.iloc[j-1]),
-                guard=round(price+side*ceil(price*.02/tick)*tick, 8),
-                trail_activate_pct=params.trail_activate_pct, big_candle_pct=params.big_candle_pct,
+                guard=round(price+side*ceil(price*guard_fraction/tick)*tick, 8),
+                trail_activate_pct=trail_pct, big_candle_pct=None if scaled else params.big_candle_pct,
+                guard_label=guard_label, trail_label=trail_label, big_label=big_label,
                 trail=round(price+side*ceil(price*activation/tick)*tick, 8),
                 bars=[[stamp(t), r.Open, r.Close, r.Low, r.High] for t,r in bars.iloc[j-24:].iterrows()],
                 stops=trail)

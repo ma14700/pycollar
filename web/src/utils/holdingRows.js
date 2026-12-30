@@ -31,6 +31,27 @@ export function holdingRows(list,results,query,filter){
     [contractLabel(entry.symbol),entry.strategy,entry.entry_time,entry.entry_reason??''].some(v=>v.toUpperCase().includes(needle)));
 }
 
+export function formatHoldingTime(minutes){
+  if(minutes==null)return '—';
+  const days=Math.floor(minutes/1440),hours=Math.floor(minutes%1440/60),rest=minutes%60;
+  return (days?days+'天':'')+(hours?hours+'小时':'')+(rest||!minutes?rest+'分':'');
+}
+
+export function holdingPeriod(entry,data){
+  const start=data.estimated_fill?.start??entry.entry_time;
+  const end=data.exit?.time??data.updated;
+  const timestamp=t=>Date.parse(t.replace(' ','T')+'+08:00');
+  const minutes=start&&end?(timestamp(end)-timestamp(start))/60000:NaN;
+  if(!Number.isFinite(minutes)||minutes<0)return {};
+  // signal is the preceding hour's close. The series includes warmup and post-exit bars.
+  let bars;
+  if(data.signal&&data.confirmed&&Array.isArray(data.bars)){
+    bars=data.bars.filter(([time])=>time>=data.signal&&time<=end).length;
+    if(data.updated>data.confirmed&&end>=data.confirmed)bars++;
+  }
+  return {minutes,bars};
+}
+
 // Limit concurrent local replays. A failed contract must not block other rows.
 export async function loadHoldings(entries,signal,load,receive){
   const queue=entries.values();
@@ -41,7 +62,7 @@ export async function loadHoldings(entries,signal,load,receive){
       let value;
       try{
         const {data}=await load(entry,signal);
-        value={outcome:{...data}};
+        value={outcome:{...data,period:holdingPeriod(entry,data)}};
         delete value.outcome.bars;
       }catch(e){
         const detail=e.response?.data?.detail;

@@ -115,15 +115,16 @@ class StageGuardTest(unittest.TestCase):
 
     def test_catr_presets_defaults_validation_and_scope(self):
         from server.core import strategy
-        for name, expected_sl in (
-            ('MA20MA55StageGuardCATR1Strategy', 1.0),
-            ('MA20MA55StageGuardCATR2Strategy', 1.25),
+        for name, expected_sl, guard, big in (
+            ('MA20MA55StageGuardCATR1Strategy', 1.0, 3.0, 2.0),
+            ('MA20MA55StageGuardCATR2Strategy', 1.25, 3.0, 2.0),
+            ('MA20MA55StageGuardCATRBalancedStrategy', 1.0, 2.0, 1.5),
         ):
             cls = getattr(strategy, name)
             self.assertEqual(cls.params.sl_atr, expected_sl)
-            self.assertEqual(cls.params.guard_atr, 3.0)
+            self.assertEqual(cls.params.guard_atr, guard)
             self.assertEqual(cls.params.trail_atr, 5.0)
-            self.assertEqual(cls.params.big_atr, 2.0)
+            self.assertEqual(cls.params.big_atr, big)
             self.assertTrue(cls.params.include_gap)
             self.assertTrue(cls.params.reenter_after_stop)
             self.assertEqual(contract_scope('JM0', '2505', strategy_name=name)['start_date'], '2024-12-24')

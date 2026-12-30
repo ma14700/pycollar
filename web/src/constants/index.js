@@ -18,6 +18,7 @@ export const strategyNameMap = {
   'MA20MA55StageGuardC1Strategy': 'C1 · 20/55 分阶段保护（3% 启动 · 含跳空 1.2% · MA144 重入）',
   'MA20MA55StageGuardC2Strategy': 'C2 · 20/55 分阶段保护（3% 启动 · 含跳空 1.4% · MA144 重入）',
   'MA20MA55StageGuardCATR1Strategy': 'C-ATR1 · 20/55 分阶段保护（1.0/3A/5A/2A · 含跳空 · MA144 重入）',
+  'MA20MA55StageGuardCATRBalancedStrategy': 'C-ATR 均衡版 · 20/55 分阶段保护（1A/2A/5A/1.5A · 含跳空 · MA144 重入）',
   'MA20MA55StageGuardCATR2Strategy': 'C-ATR2 · 20/55 分阶段保护（1.25/3A/5A/2A · 含跳空 · MA144 重入）',
   'MA20MA55StageGuardCStrategy': '20/55分阶段保护 C（保本或结构止盈后 MA144 重入）',
   'MA20MA55StageGuardStrategy': '20/55分阶段保护（ATR＋MACD＋大K线）',

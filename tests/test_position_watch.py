@@ -74,6 +74,22 @@ class PositionWatchTest(unittest.TestCase):
         result = replay(self.raw,'JM2605','tqsdk',self.entry,100.,-1,1,'C1+',.5,False,now,bars)
         self.assertIs(jsonable_encoder(result)['dual']['active'], False)
         self.assertEqual(result['last_protection'],96)
+    def test_balanced_watch_uses_signal_atr_and_current_candle_atr(self):
+        for side in (1, -1):
+            self.raw.loc[self.entry:, ['Open','High','Low','Close']] = [100,100.5,99.5,100]
+            self.raw.loc[self.entry: self.entry+pd.Timedelta(minutes=55), ['High','Low','Close']] = (
+                [102,99.5,102] if side==1 else [100.5,98,98])
+            r = self.run_at('10:00','C-ATR均衡',side)
+            self.assertEqual(r['initial'],100-side)
+            self.assertEqual(r['guard'],100+side*2)
+            self.assertEqual(r['trail'],100+side*5)
+            self.assertEqual(r['stop'],100)
+            self.assertEqual(r['trail_label'],'5 ATR')
+            self.raw.loc[self.entry+pd.Timedelta(hours=1):, ['Open','High','Low','Close']] = (
+                [104,105,103,105] if side==1 else [96,97,95,95])
+            r = self.run_at('11:15','C-ATR均衡',side)
+            self.assertEqual(r['stop'],100+side*3)
+            self.assertEqual(r['reason'],'结构止盈')
 
     def test_live_fill_cannot_use_earlier_sa_stop(self):
         from server.core.synthetic_hour import synthesize_hour

@@ -2,7 +2,7 @@ import React from 'react';
 import { Alert, Col, Form, Input, Radio, Row, Select, Switch, InputNumber } from 'antd';
 import RiskRewardInputs from '../../components/RiskRewardInputs';
 import PointExitInputs from '../../components/PointExitInputs';
-import { STAGE_C, STAGE_PLUS, STAGE_C1, STAGE_C2, STAGE_CATR1, STAGE_CATR2, isStageC, isStageCATR, usesStageReentry, DUAL90, STAGE_GUARD, strategyOptions, defaultStrategyParameters, isFixedMA144Strategy, isMA55144Strategy, isFusionStrategy, requiresEvenLots, fixedLotError, OPTIMIZABLE_STRATEGIES, FIXED_CROSS_STRATEGY } from '../../utils/backtestStrategies';
+import { STAGE_C, STAGE_PLUS, STAGE_C1, STAGE_C2, STAGE_CATR1, STAGE_CATR2, STAGE_CATR_BALANCED, isStageC, isStageCATR, usesStageReentry, DUAL90, STAGE_GUARD, strategyOptions, defaultStrategyParameters, isFixedMA144Strategy, isMA55144Strategy, isFusionStrategy, requiresEvenLots, fixedLotError, OPTIMIZABLE_STRATEGIES, FIXED_CROSS_STRATEGY } from '../../utils/backtestStrategies';
 import { getMA144ExitStrategy } from '../../utils/ma144ExitStrategies';
 import { DEFAULT_FIXED_LOTS } from '../../utils/tradingDefaults';
 
@@ -42,7 +42,7 @@ const DUAL_MA_STRATEGIES = new Set([
   'MA20MA55RR3Strategy',
   FIXED_CROSS_STRATEGY,
   'MA20MA55PointExitStrategy',
-  STAGE_C, STAGE_PLUS, STAGE_C1, STAGE_C2, STAGE_CATR1, STAGE_CATR2, DUAL90, STAGE_GUARD,
+  STAGE_C, STAGE_PLUS, STAGE_C1, STAGE_C2, STAGE_CATR1, STAGE_CATR2, STAGE_CATR_BALANCED, DUAL90, STAGE_GUARD,
   'MA20MA55BigCandleTrailStrategy',
   'MA20MA55ATRChandelierStrategy',
   'MA20MA55BreakoutSwingBullStrategy',

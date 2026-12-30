@@ -9,7 +9,7 @@ export function TradeDetail({row}){
   return <div style={{maxWidth:940}}>
     <Typography.Paragraph>
       {p.provider} · 60 分钟 · {p.reentered?'MA144 重入':'首次开仓'} · 最小变动 {p.tick} · 乘数 {r.multiplier} · 行情截至 {r.updated}
-      <br/>ATR14 {r.atr.toFixed(2)} 初始止损 {r.initial} 2% 保本 {r.guard} {r.trail_activate_pct}% 启动 {r.trail} 大 K 线 {r.big_candle_pct}% 最后保护价 {r.last_protection}
+      <br/>ATR14 {r.atr.toFixed(2)} 初始止损 {r.initial} {r.guard_label??'2%'} 保本 {r.guard} {r.trail_label??r.trail_activate_pct+'%'} 启动 {r.trail} 大 K 线 {r.big_label??r.big_candle_pct+'%'} 最后保护价 {r.last_protection}
     </Typography.Paragraph>
     {r.events.map((e,i)=><div key={i} style={{marginBottom:6}}>
       <Tag>{e.time}</Tag><b>{e.action} {e.price}</b> {e.detail}

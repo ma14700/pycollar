@@ -34,7 +34,7 @@ class Holding(BaseModel):
     id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,80}$")
     symbol: str = Field(pattern=r"^[A-Z]{1,6}\d{2}(0[1-9]|1[0-2])$")
     provider: Literal["tqsdk", "gm", "tdx"]
-    strategy: Literal["A", "C", "C1", "C1+", "C2", "C2+"]
+    strategy: Literal["A", "C", "C1", "C1+", "C2", "C2+", "C-ATR均衡"]
     side: Literal[-1, 1]
     lots: int = Field(gt=0)
     price: float = Field(gt=0, allow_inf_nan=False)

@@ -2,7 +2,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import {ReloadOutlined} from '@ant-design/icons';
 import {Button,Grid,Input,Modal,Popconfirm,Select,Space,Table,Tag,Typography} from 'antd';
 import {replayHolding,refreshHolding} from '../utils/holdingApi';
-import {contractLabel,holdingRows,holdingSummary,loadHoldings} from '../utils/holdingRows';
+import {formatHoldingTime,contractLabel,holdingRows,holdingSummary,loadHoldings} from '../utils/holdingRows';
 import {TradeDetail} from './PracticeBook';
 
 const colors={'持有中':'green','模拟离场':'default','待离场':'orange','计算中':'blue','行情不足':'gold','核对成交':'orange'};
@@ -46,7 +46,8 @@ export default function HoldingsModal({list,current,close,openPosition,edit,save
   }
   const rows=holdingRows(list,results,query,filter);
   const summary=holdingSummary(rows);
-  const wide=Grid.useBreakpoint().xxl;
+  const screens=Grid.useBreakpoint();
+  const wide=screens.xxl;
   const pending=results.size<list.length;
   return <Modal open width="calc(100vw - 32px)" style={{top:16,maxWidth:2048,paddingBottom:16}} footer={null}
     title={review?'持仓回看 · '+contractLabel(review.entry.symbol):'全部持仓记录（'+list.length+'）'} onCancel={close}>
@@ -99,7 +100,7 @@ export default function HoldingsModal({list,current,close,openPosition,edit,save
             {r.entry.entry_reason&&<div style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',marginBottom:8}}><b>开仓理由　</b>{r.entry.entry_reason}</div>}
             {r.error?<Typography.Text type="warning">{r.error}</Typography.Text>:r.outcome&&<TradeDetail row={r}/>}</>}}
         columns={[
-          {title:'合约 / 行情源',width:wide?170:130,render:(_,r)=><><b>{contractLabel(r.entry.symbol)}</b>
+          {title:'合约 / 行情源',width:wide?150:120,render:(_,r)=><><b>{contractLabel(r.entry.symbol)}</b>
             {r.entry.entry_reason&&<Typography.Paragraph style={{margin:0,fontSize:13,whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}
               type="secondary" ellipsis={{rows:2,tooltip:r.entry.entry_reason}}>开仓理由 · {r.entry.entry_reason}</Typography.Paragraph>}
             <div><Button type="link" size="small" style={{paddingInline:0}} onClick={e=>{
@@ -107,19 +108,23 @@ export default function HoldingsModal({list,current,close,openPosition,edit,save
               setDraft({entry:r.entry,text:r.entry.entry_reason??''});
             }}>{r.entry.entry_reason?'修改理由':'补充开仓理由'}</Button></div>
             <div>{r.entry.id===current?.id&&<Tag color="blue">当前</Tag>}{providers.find(p=>p.value===r.entry.provider)?.label??r.entry.provider}</div></>},
-          {title:'方向 / 策略',width:94,render:(_,r)=><><Tag color={r.entry.side===1?'red':'green'}>{direction(r.entry)}</Tag>
+          {title:'方向 / 策略',width:84,render:(_,r)=><><Tag color={r.entry.side===1?'red':'green'}>{direction(r.entry)}</Tag>
             <div>{r.entry.strategy}{r.entry.reentered?' 重入':''}</div></>},
-          {title:'开仓价 / 时间',width:wide?170:106,sorter:(a,b)=>a.entry.entry_time.localeCompare(b.entry.entry_time),render:(_,r)=><>{r.entry.price}<div>{r.entry.entry_time}</div>
+          {title:'开仓价 / 时间',width:wide?148:102,sorter:(a,b)=>a.entry.entry_time.localeCompare(b.entry.entry_time),render:(_,r)=><>{r.entry.price}<div>{r.entry.entry_time}</div>
             {r.outcome?.estimated_fill&&<div>估算 {r.outcome.estimated_fill.start.slice(11)}–{r.outcome.estimated_fill.end.slice(11)}</div>}</>},
-          {title:'状态',width:96,render:(_,r)=><><Tag color={colors[r.status]}>{r.status}</Tag><div>{r.outcome?.exit?.reason??r.outcome?.reason}</div></>},
-          {title:'保护价',width:74,render:(_,r)=>r.outcome?.last_protection??r.outcome?.stop??'—'},
-          {title:'平仓 / 最新',width:wide?170:106,render:(_,r)=><>{r.price??'—'}<div>{r.outcome?.exit?.time}</div></>},
-          {title:'行情截至 (5分)',width:wide?170:128,render:(_,r)=>r.outcome?<>{r.outcome.updated}
+          {title:'持有时间',width:wide?118:94,sorter:(a,b)=>(a.outcome?.period?.minutes??-1)-(b.outcome?.period?.minutes??-1),
+            render:(_,r)=>formatHoldingTime(r.outcome?.period?.minutes)},
+          {title:'持有K线',width:90,sorter:(a,b)=>(a.outcome?.period?.bars??-1)-(b.outcome?.period?.bars??-1),
+            render:(_,r)=>r.outcome?.period?.bars==null?'—':r.outcome.period.bars+' 根'},
+          {title:'状态',width:84,render:(_,r)=><><Tag color={colors[r.status]}>{r.status}</Tag><div>{r.outcome?.exit?.reason??r.outcome?.reason}</div></>},
+          {title:'保护价',width:66,render:(_,r)=>r.outcome?.last_protection??r.outcome?.stop??'—'},
+          {title:'平仓 / 最新',width:wide?148:102,render:(_,r)=><>{r.price??'—'}<div>{r.outcome?.exit?.time}</div></>},
+          {title:'行情截至',width:wide?152:112,render:(_,r)=>r.outcome?<>{r.outcome.updated}
             <div>{!results.get(r.entry)?.requested?<Tag>本地缓存</Tag>:r.outcome.cached?<Tag color="gold">更新失败 · 缓存</Tag>:
               r.outcome.current?<Tag color="green">已更新</Tag>:<Tag color="gold">未覆盖最新时段</Tag>}</div></>:'—'},
-          {title:'参考盈亏（元）',width:124,align:'right',render:(_,r)=>r.pnl==null?'—':<Typography.Text style={{color:amountColor(r.pnl)}}>
+          {title:'盈亏（元）',width:108,align:'right',render:(_,r)=>r.pnl==null?'—':<Typography.Text style={{color:amountColor(r.pnl)}}>
             {r.pnl.toFixed(2)}{!r.outcome.exit&&' 浮'}</Typography.Text>},
-          {title:'操作',width:wide?365:228,onCell:()=>({onClick:e=>e.stopPropagation()}),render:(_,r)=><Space wrap size={4}>
+          {title:'操作',width:wide?328:152,onCell:()=>({onClick:e=>e.stopPropagation()}),render:(_,r)=><Space wrap size={4}>
             <Button size="small" disabled={pending||!!updating} loading={updating?.entries.some(item=>item.id===r.entry.id)}
               onClick={()=>update([r.entry])}>更新行情</Button>
             <Button size="small" type="primary" onClick={()=>openPosition(r.entry)}>查看持仓</Button>
@@ -129,7 +134,7 @@ export default function HoldingsModal({list,current,close,openPosition,edit,save
               onConfirm={()=>remove(r.entry)}><Button danger size="small">移除</Button></Popconfirm>
           </Space>}
         ]}/>
-      <Typography.Paragraph type="secondary" style={{marginTop:12}}>显示 {rows.length} / {list.length} 笔。更新全部行情会按各持仓的行情源读取已完成的 5 分钟线，重算保护价和模拟盈亏。按缓存重算仅使用本地数据。点击行查看详情。</Typography.Paragraph>
+      <Typography.Paragraph type="secondary" style={{marginTop:12}}>显示 {rows.length} / {list.length} 笔。持有时间从成交或估算成交起算，至模拟离场或行情截止，含休市。持有 K 线按 60 分钟统计，含开仓和离场所在根及未收盘线。点击行查看详情。</Typography.Paragraph>
     </div>
   </Modal>;
 }

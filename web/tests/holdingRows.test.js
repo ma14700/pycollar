@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {contractLabel,holdingRows,holdingSummary,loadHoldings} from '../src/utils/holdingRows.js';
+import {holdingPeriod,formatHoldingTime,contractLabel,holdingRows,holdingSummary,loadHoldings} from '../src/utils/holdingRows.js';
 
 const entries=['JM2705','FU2703','A2701','MA2705'].map((symbol,id)=>({
   symbol,id,entry_time:'2026-07-01 21:00',strategy:'C1',price:100,side:id===0?-1:1,lots:2
@@ -50,4 +50,22 @@ test('contract names are searchable and totals follow filters, excluding missing
 test('reason search works even before quotes return',()=>{
   const list=[...entries,{...entries[0],entry_reason:'回踩 MA20'}];
   assert.equal(holdingRows(list,new Map(),'回踩 ma20','全部').length,1);
+});
+
+test('holding period counts real trading bars across breaks and stops at simulated exit',async()=>{
+  const data={signal:'2026-07-01 15:00',confirmed:'2026-07-02 10:00',updated:'2026-07-02 10:10',
+    bars:['2026-07-01 14:15','2026-07-01 21:00','2026-07-01 22:00','2026-07-02 09:00'].map(t=>[t])};
+  assert.deepEqual(holdingPeriod(entries[0],data),{minutes:790,bars:4});
+  assert.equal(formatHoldingTime(790),'13小时10分');
+  assert.equal(formatHoldingTime(1440),'1天');
+  assert.equal(formatHoldingTime(0),'0分');
+  assert.equal(formatHoldingTime(undefined),'—');
+  data.estimated_fill={start:'2026-07-01 21:15'};
+  data.exit={time:'2026-07-01 22:05'};
+  const results=new Map();
+  await loadHoldings([entries[0]],new AbortController().signal,async()=>({data}),(k,v)=>results.set(k,v));
+  assert.deepEqual(results.get(entries[0]).outcome.period,{minutes:50,bars:2});
+  assert.equal(results.get(entries[0]).outcome.bars,undefined);
+  data.exit.time='2026-07-01 21:15';
+  assert.deepEqual(holdingPeriod(entries[0],data),{minutes:0,bars:1});
 });

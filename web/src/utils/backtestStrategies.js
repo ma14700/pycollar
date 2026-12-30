@@ -15,7 +15,7 @@ export const FUSION_STRATEGIES = new Set([
 ]);
 export const isFusionStrategy = name => FUSION_STRATEGIES.has(name);
 export const FIXED_CROSS_STRATEGY = 'MA20MA55FixedRiskStrategy';
-import { STAGE_PLUS, STAGE_C1, STAGE_C2, STAGE_CATR2, isStageCATR, usesStageReentry } from './stageNames.js';
+import { STAGE_PLUS, STAGE_C1, STAGE_C2, STAGE_CATR2, STAGE_CATR_BALANCED, isStageCATR, usesStageReentry } from './stageNames.js';
 export * from './stageNames.js';
 const STAGE_ATR_DEFAULTS = {
     fast_period: 20, slow_period: 55, fixed_size: 1, atr_period: 14,
@@ -23,6 +23,7 @@ const STAGE_ATR_DEFAULTS = {
 };
 const stageDefaults = name => {
     if (name === STAGE_PLUS) return { ...stageDefaults(STAGE_C1), early_macd: false };
+    if (name === STAGE_CATR_BALANCED) return { ...STAGE_ATR_DEFAULTS, guard_atr: 2, big_atr: 1.5 };
     if (isStageCATR(name)) return { ...STAGE_ATR_DEFAULTS, sl_atr: name === STAGE_CATR2 ? 1.25 : 1 };
     return [STAGE_C1, STAGE_C2].includes(name)
         ? { ...STAGE_DEFAULTS, trail_activate_pct: 3, big_candle_pct: name === STAGE_C1 ? 1.2 : 1.4 }

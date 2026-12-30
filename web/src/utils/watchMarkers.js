@@ -21,7 +21,7 @@ export function watchMarkers(times,result){
     const update=events.find(e=>(e.kind==='guard'||moves.includes(e))&&confirmIndex(e)===index);
     const price=current(activation);
     const protection=update?'下根保护 '+transition(update):price==null?'':'保护不变 '+price;
-    put(index,'start',result.trail_activate_pct+'% 启动 · 触发价 '+activation.price+
+    put(index,'start',(result.trail_label??result.trail_activate_pct+'%')+' 启动 · 触发价 '+activation.price+
       (protection?'\n'+protection:''),activation.price,'#4f56c8',[activation.detail]);
   }
   moves.forEach((e,i)=>{
