@@ -22,7 +22,7 @@ class PositionWatchTest(unittest.TestCase):
         return replay(self.raw,'JM2605','tqsdk',self.entry,100.,side,1,strategy,.5,False,
                       pd.Timestamp('2026-03-06 '+time))
 
-    def test_plus_uses_next_open_never_loosens_and_handles_partial_hour(self):
+    def test_plus_uses_cross_close_never_loosens_and_handles_partial_hour(self):
         from server.core.synthetic_hour import synthesize_hour
         now = pd.Timestamp('2026-03-06 10:05')
         bars = synthesize_hour(self.raw, 'JM2605', now=now)
@@ -32,16 +32,20 @@ class PositionWatchTest(unittest.TestCase):
         def run(version='C1+'):
             return replay(self.raw,'JM2605','tqsdk',self.entry,100.,1,1,version,.5,False,now,bars)
         result = run()
-        self.assertEqual(run('C2+')['stop'],102.5)
+        self.assertEqual(run('C2+')['stop'],100.5)
         self.assertEqual(result['dual']['actual'],100)
-        self.assertEqual(result['dual']['entry'],104)
-        self.assertEqual(result['stop'],102.5)
+        self.assertEqual(result['dual']['entry'],102)
+        self.assertEqual(result['stop'],100.5)
         self.assertEqual(result['best'],3)
         self.raw.loc['2026-03-06 10:00'] = [101,101,100.5,101]
         result = run()
-        self.assertEqual(result['stop'],100)
-        self.assertFalse(result['dual']['active'])
-        self.assertEqual(run('C2+')['stop'],100)
+        self.assertEqual(result['exit']['price'],100.5)
+        self.assertTrue(result['dual']['active'])
+        self.assertEqual(result['dual']['time'],'2026-03-06 10:00')
+        self.assertEqual(result['dual']['signal_bar'],'2026-03-06 09:00')
+        self.assertEqual(run('C2+')['exit']['price'],100.5)
+        self.raw.loc['2026-03-06 10:00'] = [99,101,98,100]
+        self.assertEqual(run()['exit']['price'],99)
 
     def test_c2_plus_filters_13_per_mille_on_both_legs(self):
         from server.core.synthetic_hour import synthesize_hour

@@ -12,7 +12,7 @@ NAME = 'MA20MA55StageGuardStrategy'
 
 
 class StageGuardTest(unittest.TestCase):
-    def test_virtual_guard_fills_on_confirmation_open_bar_without_adding(self):
+    def test_virtual_guard_uses_confirmation_close_and_fills_next_bar_without_adding(self):
         for short in (False, True):
             closes = [110]*135 + list(range(109,94,-1)) + list(range(96,122))
             rows = [(c,c+.5,c-.5,c) for c in closes]
@@ -32,7 +32,7 @@ class StageGuardTest(unittest.TestCase):
             self.assertEqual(len(trades), 2)
             self.assertEqual(trades[0]['price'], 99 if short else 101)
             self.assertEqual(trades[1]['date'], str(frame.index[171]))
-            self.assertEqual(trades[1]['price'], 84.5 if short else 115.5)
+            self.assertEqual(trades[1]['price'], 85.5 if short else 114.5)
 
     def test_gap_reference_changes_only_structural_trigger(self):
         for side, entry, prior, candle, stop in (

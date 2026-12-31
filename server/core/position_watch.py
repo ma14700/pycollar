@@ -328,18 +328,16 @@ def replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reen
         if exit_info is not None:
             break
         if strategy in ('C1+', 'C2+') and i > j and main[i-1] == side and virtual is None:
-            following = raw.loc[start:]
-            if following.empty:
-                status = '同向交叉已确认，等待下根开盘叠加保护'
-                break
-            opening = float(following.Open.iloc[0])
-            virtual_time = stamp(following.index[0])
-            virtual = VirtualGuard(side, opening, float(atr_series.iloc[i-1]), tick)
+            # Never apply a new guard to earlier extremes of its own signal bar.
+            signal_bar = stamp(bars.index[i-1])
+            virtual_time = stamp(bars.bar_end.iloc[i-1])
+            signal_close = float(close.iloc[i-1])
+            virtual = VirtualGuard(side, signal_close, float(atr_series.iloc[i-1]), tick)
             if virtual.level > level:
                 level, reason, virtual_active = virtual.level, virtual.reason, True
             events.append(dict(time=virtual_time, action=f'{strategy} 同向交叉 · 双重保护生效',
-                               price=round(side*level, 8), kind='guard', bar_time=virtual_time,
-                               detail=f'虚拟开仓 {opening:g}，信号 ATR14 {atr_series.iloc[i-1]:.4f}，'
+                               price=round(side*level, 8), kind='guard', bar_time=signal_bar,
+                               detail=f'{signal_bar} 起的60分钟线收盘确认，按收盘价虚拟开仓 {signal_close:g}，下根起检查触价。信号 ATR14 {atr_series.iloc[i-1]:.4f}，'
                                       f'虚拟保护 {side*virtual.level:g}，原单保护 {side*actual_level:g}。不加仓。'))
         stop = round(side*level, 8)
         if not partial:
@@ -447,7 +445,7 @@ def replay(raw, symbol, provider, entry, price, side, lots, strategy, tick, reen
         status = '历史信号已出现 · 请核对成交记录'
     last = raw.iloc[-1]
     return dict(status=status, reason=reason, exit=exit_info, stop=round(side*level, 8) if exit_info is None and pending_at is None else None,
-                dual=dict(time=virtual_time, entry=virtual.entry, actual=side*actual_level,
+                dual=dict(time=virtual_time, signal_bar=signal_bar, entry=virtual.entry, actual=side*actual_level,
                           virtual=side*virtual.level, active=virtual_active) if virtual else None,
                 last_protection=round(side*level, 8), reference5=round(price+side*ceil(price*.05/tick)*tick, 8),
                 initial=initial, atr=atr, best=best, events=events, notes=notes, multiplier=FUTURES_MULTIPLIERS[product],

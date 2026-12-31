@@ -394,6 +394,12 @@ class CatalogEndpointTests(unittest.TestCase):
             self.assertEqual(build.call_count, 1)
             self.assertGreater(len(first['futures']), 20)
 
+    def test_futures_catalog_refreshes_aluminum_label(self):
+        import main
+        self.cache.resource('symbols:v3:futures', lambda: {'futures': [{'code': 'AL0', 'name': 'AL (铝)'}]})
+        rows = main.get_symbols('futures')['futures']
+        self.assertEqual([row['code'] for row in rows if '沪铝' in row['name']], ['AL0'])
+
     def test_futures_catalog_refreshes_old_silver_label(self):
         import main
         self.cache.resource('symbols:v1:futures', lambda: {'futures': [{'code': 'AG0', 'name': 'AG (白银)'}]})

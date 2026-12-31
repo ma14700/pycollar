@@ -274,7 +274,7 @@ function Result({data,p}){
   const steps=data.events.filter(e=>e.action.includes('下根生效')||e.action==='开仓 · 初始止损'||e.action.includes('双重保护生效'));
   return <>
     {['C1+','C2+'].includes(p.strategy)&&<Alert type="info" showIcon message={p.strategy+(data.dual?' 双重保护 · '+(data.dual.active?'虚拟单更紧':'原单优先'):' · 原单保护')}
-      description={data.dual?data.dual.time+' 虚拟开仓 '+fmt(data.dual.entry)+'，原单保护 '+fmt(data.dual.actual)+'，虚拟保护 '+fmt(data.dual.virtual)+'。未加仓。':'持仓后若出现同向 MA20/55 新交叉，下根开盘叠加虚拟保护，只收紧，不加仓。'}/>}
+      description={data.dual?(data.dual.signal_bar?data.dual.signal_bar+' 起的 K 线于 '+data.dual.time+' 收盘确认，按收盘价虚拟开仓 ':data.dual.time+' 虚拟开仓 ')+fmt(data.dual.entry)+'，原单保护 '+fmt(data.dual.actual)+'，虚拟保护 '+fmt(data.dual.virtual)+'。未加仓。':'持仓后若出现同向 MA20/55 新交叉，按确认 K 线收盘价虚拟开仓，下根起检查保护，只收紧，不加仓。'}/>}
     {data.estimated_fill&&<Alert showIcon type="info"
       message={`估算成交区间 ${data.estimated_fill.start.slice(11)}–${data.estimated_fill.end.slice(11)} · 已按此跟踪`}
       description={`所选小时内首次出现 ${p.price}。该段只计算成交价至收盘价的变化，无法判断影线先后。可编辑记录填写实际成交分钟。`}/>}

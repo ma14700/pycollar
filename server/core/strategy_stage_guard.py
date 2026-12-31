@@ -28,10 +28,10 @@ def guard_update(side, entry, level, best, big, candle, hist, prev_hist, previou
 
 
 class VirtualGuard:
-    """Independent C1 state from the first open following a same-side cross."""
-    def __init__(self, side, opening, atr, tick, multiple=1.):
-        self.side, self.entry = side, opening
-        self.level = round(side * opening - ceil(atr * multiple / tick) * tick, 8)
+    """Anchor at the same-side crossover close. Check stops from the next bar."""
+    def __init__(self, side, signal_close, atr, tick, multiple=1.):
+        self.side, self.entry = side, signal_close
+        self.level = round(side * signal_close - ceil(atr * multiple / tick) * tick, 8)
         self.best, self.big = 0., float('-inf')
         self.reason = '初始止损'
 
@@ -211,7 +211,7 @@ class MA20MA55StageGuardStrategy(BaseStrategy):
         if same_cross and self.guard.exectype == bt.Order.Stop:
             self.retried = False
             self.early_attempted = False
-            self.guard.addinfo(virtual_atr=self.atr_values[i])
+            self.guard.addinfo(virtual_signal=(self.data.close[0], self.atr_values[i]))
 
     def _enter_side(self, side, i):
         return self.order_target_size(target=side * self.p.fixed_size,
@@ -238,14 +238,14 @@ class MA20MA55StageGuardC1PlusStrategy(MA20MA55StageGuardC1Strategy):
     """C1+ attaches a virtual guard without placing another entry order."""
     params = (('early_macd', False),)
 
-    def attach_virtual(self, order, opening, atr):
+    def attach_virtual(self, order, signal_close, atr):
         side = 1 if order.issell() else -1
-        self.virtual = VirtualGuard(side, opening, atr, self.p.price_tick, self.p.sl_atr)
+        self.virtual = VirtualGuard(side, signal_close, atr, self.p.price_tick, self.p.sl_atr)
         if self.virtual.level > self.level:
             self.level = self.virtual.level
             order.created.price = side*self.level
             order.addinfo(guard_reason=self.virtual.reason)
-        self.log(f'C1+ 虚拟开仓 {opening:g}，有效保护 {side*self.level:g}')
+        self.log(f'C1+ 按交叉确认收盘价虚拟开仓 {signal_close:g}，有效保护 {side*self.level:g}')
 
 
 class MA20MA55StageGuardC2Strategy(MA20MA55StageGuardCStrategy):
